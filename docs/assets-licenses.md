@@ -73,3 +73,11 @@ This project incorporates 3D models licensed under the Creative Commons Attribut
 - **Author**: wa_rouk ([https://sketchfab.com/wa_rouk](https://sketchfab.com/wa_rouk))
 - **License**: [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/)
 - **Modifications**: Skipped vertex/cable welding to preserve UV seams, applied high-precision texcoord quantization (15-bit) with Meshopt geometry compression, and compressed baked textures to WebP (4096x4096 floor, 2048x2048 hardware and cables, quality 90).
+
+---
+
+## 9. ASCII Portrait (Bio Hologram)
+- **Production Assets**: `public/portrait/intro.webp`, `public/portrait/gaze.webp`, `public/portrait/manifest.json`
+- **Source**: own footage of the site author, filmed for this portfolio. No third-party images, video or characters.
+- **Processing**: `npm run portrait:build` (`scripts/build-ascii-portrait.mjs`), run entirely on the author's machine. The raw footage is not part of the repository.
+- **Build tools**: Google MediaPipe Face Landmarker and Selfie Multiclass Segmenter models (Apache-2.0), used at build time only and not redistributed.
