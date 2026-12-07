@@ -342,19 +342,26 @@ export class PortfolioApp {
       <div class="holo-corner holo-corner-tr" aria-hidden="true"></div>
       <div class="holo-corner holo-corner-bl" aria-hidden="true"></div>
       <div class="holo-corner holo-corner-br" aria-hidden="true"></div>
-      <div class="station-badge">
-        <span class="badge-dot" aria-hidden="true"></span>
-        <span>${hero.badge || 'SYSTEM ONLINE // CLOUD MESH PROTOCOL'}</span>
-      </div>
-      <h1 class="hero-name">${hero.name || 'PAOLO MARIA SCARLATA'}</h1>
-      <div class="hero-role">
-        <span class="hero-alias">${hero.alias || 'ZGr3Y'}</span>
-        <span class="hero-sep" aria-hidden="true">//</span>
-        <span class="hero-title">${hero.role || 'Cloud Systems & Security Engineer'}</span>
-      </div>
-      <p class="hero-bio">${hero.bio || ''}</p>
-      <div class="station-actions">
-        ${actionsMarkup}
+      <div class="holo-body">
+        <div class="holo-portrait" aria-hidden="true">
+          <canvas class="holo-portrait-canvas"></canvas>
+        </div>
+        <div class="holo-content">
+          <div class="station-badge">
+            <span class="badge-dot" aria-hidden="true"></span>
+            <span>${hero.badge || 'SYSTEM ONLINE // CLOUD MESH PROTOCOL'}</span>
+          </div>
+          <h1 class="hero-name">${hero.name || 'PAOLO MARIA SCARLATA'}</h1>
+          <div class="hero-role">
+            <span class="hero-alias">${hero.alias || 'ZGr3Y'}</span>
+            <span class="hero-sep" aria-hidden="true">//</span>
+            <span class="hero-title">${hero.role || 'Cloud Systems & Security Engineer'}</span>
+          </div>
+          <p class="hero-bio">${hero.bio || ''}</p>
+          <div class="station-actions">
+            ${actionsMarkup}
+          </div>
+        </div>
       </div>
     `;
     this.stationContainer.appendChild(card);
