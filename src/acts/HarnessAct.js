@@ -189,6 +189,13 @@ export class HarnessAct {
     );
   }
 
+  /** The monitor overlay only makes sense once there are monitors to point at. */
+  _syncHostVisibility() {
+    if (this.host) {
+      this.host.hidden = !(this.active && this.ready);
+    }
+  }
+
   _setCanvasCursor(cursor) {
     if (this.canvas && this._lastCursor !== cursor) {
       this.canvas.style.cursor = cursor;
@@ -336,6 +343,7 @@ export class HarnessAct {
     this.screenMeshes = this._screenMount.screens;
 
     this.ready = true;
+    this._syncHostVisibility();
     this.wake();
   }
 
@@ -453,9 +461,7 @@ export class HarnessAct {
     if (this.active === active) return;
     this.active = active;
     this.root.visible = active;
-    if (this.host) {
-      this.host.hidden = !active;
-    }
+    this._syncHostVisibility();
     if (!active) {
       this.pointer.set(0, 0);
       this._parallaxTarget.set(0, 0);

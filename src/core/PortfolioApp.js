@@ -71,6 +71,7 @@ export class PortfolioApp {
     this._branchCameraOwner = null;
     this._lastProjectsActiveAttr = null;
     this._lastHarnessActiveAttr = null;
+    this._arsenalFallback = false;
     this._scratchBranchPose = {
       position: new THREE.Vector3(),
       target: new THREE.Vector3(),
@@ -813,10 +814,24 @@ export class PortfolioApp {
         card.setAttribute('hidden', '');
       }
     });
+    this._syncArsenalCard();
 
     if (this.journeyState) {
       this._updateJourneyCardVisibility(this.journeyState.getProgress());
     }
+  }
+
+  /**
+   * Shows the Arsenal card on its own Station, and in the Blue Branch whenever the
+   * surveillance room is unavailable (failed or timed-out model).
+   * @private
+   */
+  _syncArsenalCard() {
+    const card = this.stationContainer?.querySelector('.station-card[data-station="arsenal"]');
+    if (!card) return;
+    const visible = this._arsenalFallback || this.getActiveStation().id === 'arsenal';
+    card.hidden = !visible;
+    card.classList.toggle('active', visible);
   }
 
   /**
@@ -1542,9 +1557,16 @@ export class PortfolioApp {
             this.harnessAct.setStageVisible(true);
           }
         }
-        if (this._lastHarnessActiveAttr !== blueActive) {
-          this._lastHarnessActiveAttr = blueActive;
-          this.container?.setAttribute('data-harness-active', String(blueActive));
+        // The room replaces the DOM Arsenal card only once its model is really on stage
+        const roomShown = blueActive && this.harnessAct.ready;
+        if (this._lastHarnessActiveAttr !== roomShown) {
+          this._lastHarnessActiveAttr = roomShown;
+          this.container?.setAttribute('data-harness-active', String(roomShown));
+        }
+        const needsArsenalFallback = blueActive && !this.harnessAct.ready;
+        if (this._arsenalFallback !== needsArsenalFallback) {
+          this._arsenalFallback = needsArsenalFallback;
+          this._syncArsenalCard();
         }
         this.harnessAct.update(delta, speedFactor);
       }
@@ -2169,6 +2191,7 @@ export class PortfolioApp {
     this._branchCameraOwner = null;
     this._lastProjectsActiveAttr = null;
     this._lastHarnessActiveAttr = null;
+    this._arsenalFallback = false;
     if (this.container) {
       this.container.removeAttribute('data-experiences-active');
       this.container.removeAttribute('data-harness-active');

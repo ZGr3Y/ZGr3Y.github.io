@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Group } from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { PortfolioApp } from '../src/core/PortfolioApp.js';
 import { ExperiencesAct } from '../src/acts/ExperiencesAct.js';
 
@@ -845,5 +847,77 @@ describe('PortfolioApp (Application Root Seam)', () => {
       vi.restoreAllMocks();
       vi.useRealTimers();
     }
+  });
+
+  /** Boots the full Journey and settles it inside the Blue Branch after taking the blue pill. */
+  async function bootIntoBlueBranch({ roomFails }) {
+    GLTFLoader.prototype.loadAsync.mockImplementation(async (url) => {
+      if (roomFails && url.includes('surveillance_room')) throw new Error('network error');
+      return { scene: new Group(), animations: [] };
+    });
+    if (roomFails) vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const stationContainer = document.createElement('main');
+    stationContainer.id = 'station-container';
+    stationContainer.className = 'station-container';
+    container.appendChild(stationContainer);
+    app = new PortfolioApp({
+      container,
+      canvas,
+      srAnnouncer: srAnnouncements,
+      enableLoader: true,
+      enableJourney: true
+    });
+    // Let the room download settle (loaded, or resolved to null on failure) before travelling
+    await app.assetLibrary.load('./models/surveillance_room.glb');
+    if (!roomFails) await vi.waitFor(() => expect(app.harnessAct.ready).toBe(true));
+
+    app.loaderController.complete();
+    app.scrollEngine.currentProgress = 0.38;
+    app.scrollEngine.targetProgress = 0.38;
+    app.journeyState.setProgress(0.38);
+    app.journeyState.selectBranch('blue');
+
+    let t = 1000;
+    const renderFrames = (count) => {
+      for (let i = 0; i < count; i++) {
+        app._renderFrame((t += 16));
+      }
+    };
+    renderFrames(160);
+    return {
+      renderFrames,
+      arsenalCard: stationContainer.querySelector('.station-card[data-station="arsenal"]'),
+      roomOverlay: container.querySelector('.harness-scene')
+    };
+  }
+
+  it('shows the Arsenal card in the Blue Branch when the surveillance room fails to load', async () => {
+    const { arsenalCard, roomOverlay } = await bootIntoBlueBranch({ roomFails: true });
+
+    expect(arsenalCard.hidden).toBe(false);
+    expect(container.getAttribute('data-harness-active')).not.toBe('true');
+    expect(roomOverlay.hidden).toBe(true);
+  });
+
+  it('keeps the Arsenal card on the Harness Station reached from the HUD when the room fails, and hides it on leaving', async () => {
+    const { arsenalCard, renderFrames } = await bootIntoBlueBranch({ roomFails: true });
+
+    await app.navigateTo(2);
+    renderFrames(120);
+    expect(arsenalCard.hidden).toBe(false);
+    expect(container.getAttribute('data-harness-active')).not.toBe('true');
+
+    await app.navigateTo(0);
+    renderFrames(120);
+    expect(arsenalCard.hidden).toBe(true);
+  });
+
+  it('replaces the Arsenal card with the surveillance room overlay when the room loads', async () => {
+    const { arsenalCard, roomOverlay } = await bootIntoBlueBranch({ roomFails: false });
+
+    expect(arsenalCard.hidden).toBe(true);
+    expect(container.getAttribute('data-harness-active')).toBe('true');
+    expect(roomOverlay.hidden).toBe(false);
   });
 });
