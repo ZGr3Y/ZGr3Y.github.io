@@ -47,6 +47,7 @@ export class HarnessAct {
     this.pinnedScreenIndex = -1;
     this._hoverSource = 'none';
     this._lastCursor = '';
+    this._tooltipHeight = 0;
 
     this._scratchWorldPos = new THREE.Vector3();
     this._scratchProjected = new THREE.Vector3();
@@ -111,6 +112,7 @@ export class HarnessAct {
     this.tooltipRoleEl = this.host.querySelector('.harness-tooltip__role');
     this.tooltipCloseBtn = this.host.querySelector('.harness-tooltip__close');
     this._buildMonitorControls(this.host.querySelector('.harness-monitors'));
+    this._isolateTooltipScroll();
 
     this.tooltipCloseBtn?.addEventListener(
       'click',
@@ -140,6 +142,17 @@ export class HarnessAct {
       button.addEventListener('click', select, { signal: this.events.signal });
       list.appendChild(button);
     });
+  }
+
+  /** While the tooltip overflows, wheel and swipe scroll it instead of changing Station. */
+  _isolateTooltipScroll() {
+    const keepLocal = event => {
+      const overflows = this.tooltipEl.scrollHeight > this.tooltipEl.clientHeight + 1;
+      if (overflows && !event.ctrlKey && !event.metaKey) event.stopPropagation();
+    };
+    for (const type of ['wheel', 'touchstart', 'touchmove', 'touchend']) {
+      this.tooltipEl.addEventListener(type, keepLocal, { passive: true, signal: this.events.signal });
+    }
   }
 
   _bindEvents() {
@@ -280,6 +293,9 @@ export class HarnessAct {
     if (this.tooltipCatEl) this.tooltipCatEl.textContent = tech.category;
     if (this.tooltipTitleEl) this.tooltipTitleEl.textContent = tech.name;
     if (this.tooltipRoleEl) this.tooltipRoleEl.textContent = tech.role;
+    this.tooltipEl.scrollTop = 0;
+    // Measured once per content change; _positionTooltip runs every frame
+    this._tooltipHeight = this.tooltipEl.offsetHeight || 0;
 
     this._positionTooltip(activeIdx);
   }
@@ -304,7 +320,8 @@ export class HarnessAct {
     const preferLeft = screenX > vw * 0.54;
     const rawLeft = preferLeft ? screenX - cardWidth - 78 : screenX + 78;
     const left = THREE.MathUtils.clamp(rawLeft, 14, Math.max(14, vw - cardWidth - 14));
-    const top = THREE.MathUtils.clamp(screenY - 58, 92, Math.max(92, vh - 180));
+    const height = Math.max(166, this._tooltipHeight);
+    const top = THREE.MathUtils.clamp(screenY - 58, 92, Math.max(92, vh - height - 14));
 
     this.tooltipEl.style.left = `${Math.round(left)}px`;
     this.tooltipEl.style.top = `${Math.round(top)}px`;

@@ -19,6 +19,8 @@
   position: fixed;
   inset: 0;
   z-index: calc(var(--z-station, 10) + 2);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   pointer-events: none;
   font-family: var(--font-sans, Inter, system-ui, sans-serif);
 }
@@ -76,6 +78,13 @@
   --tooltip-accent: #facc15;
   position: fixed;
   width: min(296px, calc(100vw - 28px));
+  box-sizing: border-box;
+  /* 92px minimum top plus a 14px margin below, as in _positionTooltip */
+  max-height: calc(100vh - 106px);
+  max-height: calc(100dvh - 106px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   padding: 13px 15px 14px;
   border-radius: 12px;
   background: rgba(16, 17, 5, 0.92);
@@ -173,8 +182,10 @@
     text-overflow: ellipsis;
   }
 
+  /* The HUD owns the bottom edge on narrow screens */
   .harness-monitors button {
-    bottom: 24px;
+    top: 64px;
+    bottom: auto;
   }
 
   .harness-tooltip {
@@ -183,5 +194,7 @@
     top: auto !important;
     bottom: 84px;
     width: auto;
+    max-height: calc(100vh - 98px);
+    max-height: calc(100dvh - 98px);
   }
 }
