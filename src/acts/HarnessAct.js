@@ -86,6 +86,7 @@ export class HarnessAct {
 
     this.host.innerHTML = `
       <p class="harness-status" aria-live="polite">03 / ARSENAL · HOVER OR TAP A MONITOR</p>
+      <div class="harness-monitors" role="group" aria-label="Monitor telemetry"></div>
       <div class="harness-tooltip" role="status" aria-live="polite" hidden>
         <div class="harness-tooltip__head">
           <div class="harness-tooltip__badge-wrap" aria-hidden="true">
@@ -109,6 +110,7 @@ export class HarnessAct {
     this.tooltipTitleEl = this.host.querySelector('.harness-tooltip__title');
     this.tooltipRoleEl = this.host.querySelector('.harness-tooltip__role');
     this.tooltipCloseBtn = this.host.querySelector('.harness-tooltip__close');
+    this._buildMonitorControls(this.host.querySelector('.harness-monitors'));
 
     this.tooltipCloseBtn?.addEventListener(
       'click',
@@ -119,6 +121,25 @@ export class HarnessAct {
       },
       { signal: this.events.signal }
     );
+  }
+
+  /**
+   * Keyboard and screen-reader path to the monitors, which are otherwise reachable only by
+   * pointer raycast. Focusing a control pins its monitor, like a click on the CRT wall.
+   */
+  _buildMonitorControls(list) {
+    SURVEILLANCE_TECHS.forEach((tech, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = `${tech.name} · ${tech.category}`;
+      const select = () => {
+        this.pinnedScreenIndex = index;
+        this.setHoveredScreen(-1);
+      };
+      button.addEventListener('focus', select, { signal: this.events.signal });
+      button.addEventListener('click', select, { signal: this.events.signal });
+      list.appendChild(button);
+    });
   }
 
   _bindEvents() {
