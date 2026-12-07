@@ -18,6 +18,8 @@ const DIM_TINT_COLOR = new THREE.Color('#cfcba3');
 const SCREEN_POP_OFFSET = 0.015;
 const SCREEN_POP_SCALE = 0.018;
 
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']);
+
 /**
  * Blue Branch (Arsenal / Surveillance Room) Act Coordinator.
  * Stages the `surveillance_room.glb` 3D environment on the Blue door branch,
@@ -144,13 +146,15 @@ export class HarnessAct {
     });
   }
 
-  /** While the tooltip overflows, wheel and swipe scroll it instead of changing Station. */
+  /** While the tooltip overflows, wheel, swipe and scroll keys scroll it instead of changing Station. */
   _isolateTooltipScroll() {
     const keepLocal = event => {
       const overflows = this.tooltipEl.scrollHeight > this.tooltipEl.clientHeight + 1;
-      if (overflows && !event.ctrlKey && !event.metaKey) event.stopPropagation();
+      if (!overflows || event.ctrlKey || event.metaKey) return;
+      if (event.type === 'keydown' && !SCROLL_KEYS.has(event.key)) return;
+      event.stopPropagation();
     };
-    for (const type of ['wheel', 'touchstart', 'touchmove', 'touchend']) {
+    for (const type of ['wheel', 'touchstart', 'touchmove', 'touchend', 'keydown']) {
       this.tooltipEl.addEventListener(type, keepLocal, { passive: true, signal: this.events.signal });
     }
   }

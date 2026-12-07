@@ -37,4 +37,23 @@ describe('HarnessAct (Blue Branch Station Seam)', () => {
       'Container orchestration architecture and cloud-native deployment manifests.'
     );
   });
+
+  it('keeps arrow and page keys inside telemetry that overflows, so reading it never leaves the room', () => {
+    mountRoom();
+    monitorButton('KUBERNETES').focus();
+    // happy-dom has no layout: describe a tooltip taller than its box
+    Object.defineProperty(tooltip(), 'scrollHeight', { value: 300 });
+    Object.defineProperty(tooltip(), 'clientHeight', { value: 100 });
+    const reachedWindow = [];
+    const spy = (event) => reachedWindow.push(event.key);
+    window.addEventListener('keydown', spy);
+
+    const dismiss = container.querySelector('.harness-tooltip__close');
+    for (const key of ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Escape']) {
+      dismiss.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    }
+    window.removeEventListener('keydown', spy);
+
+    expect(reachedWindow).toEqual(['Escape']);
+  });
 });
