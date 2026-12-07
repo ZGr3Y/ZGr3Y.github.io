@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Group } from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { PortfolioApp } from '../src/core/PortfolioApp.js';
+import { ExperiencesAct } from '../src/acts/ExperiencesAct.js';
 
 describe('PortfolioApp (Application Root Seam)', () => {
   let container;
@@ -700,5 +703,221 @@ describe('PortfolioApp (Application Root Seam)', () => {
     // Verify fallback announcement works on navigation
     await app.navigateTo(1);
     expect(srAnnouncements.textContent).toContain('LAB');
+  });
+
+  it('keeps HarnessAct stage visible throughout outgoing flight when returning from Blue Pill', () => {
+    app = new PortfolioApp({
+      container,
+      canvas,
+      srAnnouncer: srAnnouncements,
+      enableLoader: true,
+      enableJourney: true
+    });
+    app.loaderController.complete();
+
+    let t = 1000;
+    app.scrollEngine.currentProgress = 0.38;
+    app.scrollEngine.targetProgress = 0.38;
+    app.journeyState.setProgress(0.38);
+    app.journeyState.selectBranch('blue');
+
+    for (let i = 0; i < 160; i++) {
+      app._renderFrame((t += 16));
+    }
+    expect(app.harnessAct.active).toBe(true);
+    expect(app.harnessAct.root.visible).toBe(true);
+
+    // Trigger upward wheel scroll back to Pill Choice
+    window.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+    app._renderFrame((t += 16));
+
+    // DOM overlays deactivate immediately, while the 3D stage stays visible during retreat
+    expect(app.harnessAct.active).toBe(false);
+    expect(app.harnessAct.root.visible).toBe(true);
+    expect(app.isCameraTransitioning()).toBe(true);
+
+    for (let i = 0; i < 30; i++) {
+      app._renderFrame((t += 16));
+    }
+    expect(app.harnessAct.root.visible).toBe(true);
+
+    for (let i = 0; i < 80; i++) {
+      app._renderFrame((t += 16));
+    }
+    expect(app.isCameraTransitioning()).toBe(false);
+    expect(app.harnessAct.root.visible).toBe(false);
+    expect(app.camera.position.distanceTo(app.gatewayAct.act1InteriorCamPos)).toBeLessThan(0.25);
+  });
+
+  it('returns smoothly from Arsenal (0.70) to Gateway (0.20) in a single uninterrupted flight without flash or snap', async () => {
+    app = new PortfolioApp({
+      container,
+      canvas,
+      srAnnouncer: srAnnouncements,
+      enableLoader: true,
+      enableJourney: true
+    });
+    app.loaderController.complete();
+
+    let t = 1000;
+    app.journeyState.selectBranch('blue');
+    await app.navigateTo(2);
+    for (let i = 0; i < 120; i++) {
+      app._renderFrame((t += 16));
+    }
+    expect(app.harnessAct.active).toBe(true);
+    expect(app.journeyState.getProgress()).toBeCloseTo(0.7, 1);
+
+    const flightSpy = vi.spyOn(app, '_startCameraFlight');
+    await app.navigateTo(0);
+
+    for (let i = 0; i < 10; i++) {
+      app._renderFrame((t += 16));
+    }
+    expect(flightSpy).toHaveBeenCalledTimes(1);
+    expect(app.harnessAct.root.visible).toBe(true);
+
+    for (let i = 0; i < 100; i++) {
+      app._renderFrame((t += 16));
+    }
+    expect(app.isCameraTransitioning()).toBe(false);
+    expect(app.harnessAct.root.visible).toBe(false);
+    expect(app.scene.background.getHexString()).toBe('eaecef');
+    expect(app.camera.position.distanceTo(app.gatewayAct.act1EntranceCamPos)).toBeLessThan(0.25);
+
+    // Subsequent Gateway frames remain settled with zero jump
+    app._renderFrame((t += 16));
+    expect(app.scene.background.getHexString()).toBe('eaecef');
+    expect(app.camera.position.distanceTo(app.gatewayAct.act1EntranceCamPos)).toBeLessThan(0.25);
+  });
+
+  it('keeps ExperiencesAct origami constellation outside the Matrix White Room ultrawide frustum', () => {
+    app = new PortfolioApp({
+      container,
+      canvas,
+      srAnnouncer: srAnnouncements,
+      enableLoader: true,
+      enableJourney: true
+    });
+    app.loaderController.complete();
+
+    app.camera.aspect = 21 / 9;
+    app.camera.updateProjectionMatrix();
+    app.camera.position.copy(app.gatewayAct.act1EntranceCamPos);
+    const lookRightWithParallax = app.gatewayAct.act1EntranceLookAt.clone();
+    lookRightWithParallax.x += 0.45;
+    app.camera.lookAt(lookRightWithParallax);
+    app.camera.updateMatrixWorld(true);
+
+    // Leftmost desktop origami spans roughly -5 units from ExperiencesAct root center
+    const leftmostCorner = app.experiencesAct.root.position.clone();
+    leftmostCorner.x -= 5;
+    const projected = leftmostCorner.project(app.camera);
+    expect(projected.x).toBeGreaterThan(1.25);
+  });
+
+  it('awaits full ExperiencesAct preparation inside loader assetPromise before marking ready', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveExpPrep;
+      const expPrepPromise = new Promise((resolve) => {
+        resolveExpPrep = resolve;
+      });
+      const prepareSpy = vi.spyOn(ExperiencesAct.prototype, 'prepare').mockReturnValueOnce(expPrepPromise);
+
+      app = new PortfolioApp({
+        container,
+        canvas,
+        srAnnouncer: srAnnouncements,
+        enableLoader: true,
+        enableJourney: true
+      });
+
+      expect(prepareSpy).toHaveBeenCalledTimes(1);
+      expect(app.loaderController.maxTimeoutMs).toBe(22000);
+
+      // Even after minDwellMs (4000ms), loader stays pending until ExperiencesAct preparation finishes
+      await vi.advanceTimersByTimeAsync(4500);
+      expect(app.loaderController.isReady).toBe(false);
+
+      resolveExpPrep();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(app.loaderController.isReady).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
+  /** Boots the full Journey and settles it inside the Blue Branch after taking the blue pill. */
+  async function bootIntoBlueBranch({ roomFails }) {
+    GLTFLoader.prototype.loadAsync.mockImplementation(async (url) => {
+      if (roomFails && url.includes('surveillance_room')) throw new Error('network error');
+      return { scene: new Group(), animations: [] };
+    });
+    if (roomFails) vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const stationContainer = document.createElement('main');
+    stationContainer.id = 'station-container';
+    stationContainer.className = 'station-container';
+    container.appendChild(stationContainer);
+    app = new PortfolioApp({
+      container,
+      canvas,
+      srAnnouncer: srAnnouncements,
+      enableLoader: true,
+      enableJourney: true
+    });
+    // Let the room download settle (loaded, or resolved to null on failure) before travelling
+    await app.assetLibrary.load('./models/surveillance_room.glb');
+    if (!roomFails) await vi.waitFor(() => expect(app.harnessAct.ready).toBe(true));
+
+    app.loaderController.complete();
+    app.scrollEngine.currentProgress = 0.38;
+    app.scrollEngine.targetProgress = 0.38;
+    app.journeyState.setProgress(0.38);
+    app.journeyState.selectBranch('blue');
+
+    let t = 1000;
+    const renderFrames = (count) => {
+      for (let i = 0; i < count; i++) {
+        app._renderFrame((t += 16));
+      }
+    };
+    renderFrames(160);
+    return {
+      renderFrames,
+      arsenalCard: stationContainer.querySelector('.station-card[data-station="arsenal"]'),
+      roomOverlay: container.querySelector('.harness-scene')
+    };
+  }
+
+  it('shows the Arsenal card in the Blue Branch when the surveillance room fails to load', async () => {
+    const { arsenalCard, roomOverlay } = await bootIntoBlueBranch({ roomFails: true });
+
+    expect(arsenalCard.hidden).toBe(false);
+    expect(container.getAttribute('data-harness-active')).not.toBe('true');
+    expect(roomOverlay.hidden).toBe(true);
+  });
+
+  it('keeps the Arsenal card on the Harness Station reached from the HUD when the room fails, and hides it on leaving', async () => {
+    const { arsenalCard, renderFrames } = await bootIntoBlueBranch({ roomFails: true });
+
+    await app.navigateTo(2);
+    renderFrames(120);
+    expect(arsenalCard.hidden).toBe(false);
+    expect(container.getAttribute('data-harness-active')).not.toBe('true');
+
+    await app.navigateTo(0);
+    renderFrames(120);
+    expect(arsenalCard.hidden).toBe(true);
+  });
+
+  it('replaces the Arsenal card with the surveillance room overlay when the room loads', async () => {
+    const { arsenalCard, roomOverlay } = await bootIntoBlueBranch({ roomFails: false });
+
+    expect(arsenalCard.hidden).toBe(true);
+    expect(container.getAttribute('data-harness-active')).toBe('true');
+    expect(roomOverlay.hidden).toBe(false);
   });
 });
