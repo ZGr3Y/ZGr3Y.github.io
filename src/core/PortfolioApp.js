@@ -12,6 +12,7 @@ import { ScrollEngine } from './ScrollEngine.js';
 import { JourneyHud } from '../ui/JourneyHud.js';
 import { CreditsDialog } from '../ui/CreditsDialog.js';
 import { BioHologram } from '../ui/BioHologram.js';
+import { AsciiPortrait } from '../ui/AsciiPortrait.js';
 import { GatewayAct } from '../acts/GatewayAct.js';
 import { PillChoiceAct } from '../acts/PillChoiceAct.js';
 import { ExperiencesAct } from '../acts/ExperiencesAct.js';
@@ -62,6 +63,7 @@ export class PortfolioApp {
     this.experiencesAct = null;
     this.harnessAct = null;
     this.pointer = { x: 0, y: 0 };
+    this._hasPointer = false;
     this.idleManager = null;
     this._animFrameId = null;
     this._isLoopRunning = false;
@@ -85,6 +87,7 @@ export class PortfolioApp {
     this.isBioHologramOpen = false;
     this.hologramBeamSvg = null;
     this.bioHologram = null;
+    this.asciiPortrait = null;
     this._hologramTriggerElement = null;
 
     // Spatial Camera Waypoint Controller state
@@ -123,6 +126,7 @@ export class PortfolioApp {
           (this.stationContainer && this.stationContainer.querySelector('.station-card.gateway-card')) ||
           document.querySelector('.station-card.gateway-card');
         this.bioHologram = new BioHologram({ card: gatewayCard, beam: this.hologramBeamSvg });
+        this.asciiPortrait = new AsciiPortrait({ canvas: gatewayCard?.querySelector('.holo-portrait-canvas') });
         if (gatewayCard && !this.isBioHologramOpen) {
           gatewayCard.setAttribute('inert', '');
           gatewayCard.setAttribute('aria-hidden', 'true');
@@ -733,6 +737,7 @@ export class PortfolioApp {
     const gatewayCard = this.stationContainer?.querySelector('.station-card.gateway-card');
     if (gatewayCard) {
       this.bioHologram?.open();
+      this.asciiPortrait?.open();
       gatewayCard.removeAttribute('inert');
       gatewayCard.removeAttribute('aria-hidden');
       gatewayCard.setAttribute('role', 'dialog');
@@ -764,6 +769,7 @@ export class PortfolioApp {
     const gatewayCard = this.stationContainer?.querySelector('.station-card.gateway-card');
     if (gatewayCard) {
       this.bioHologram?.close();
+      this.asciiPortrait?.close();
       gatewayCard.setAttribute('inert', '');
       gatewayCard.setAttribute('aria-hidden', 'true');
     }
@@ -800,6 +806,7 @@ export class PortfolioApp {
       source: this.gatewayAct.getTvScreenWorldPosition(),
       idle: this.idleManager?.getSpeedFactor() === 0
     });
+    this.asciiPortrait?.update({ delta, pointer: this._hasPointer ? this.pointer : null });
   }
 
   /**
@@ -1084,6 +1091,8 @@ export class PortfolioApp {
         });
 
         this.loaderController.onComplete(() => {
+          // Fetch the portrait sprites now, so the first opening does not wait for them.
+          this.asciiPortrait?.load();
           if (this.scrollEngine) {
             this.scrollEngine.setLocked(false);
           }
@@ -1204,6 +1213,7 @@ export class PortfolioApp {
         this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
       }
       this.bioHologram?.resize();
+      this.asciiPortrait?.resize();
       if (this.topology && typeof this.topology.onResize === 'function') {
         this.topology.onResize();
       }
@@ -1611,7 +1621,8 @@ export class PortfolioApp {
         isTopologyResting &&
         isGatewayResting &&
         isPillChoiceResting &&
-        (!this.bioHologram || this.bioHologram.isResting());
+        (!this.bioHologram || this.bioHologram.isResting()) &&
+        (!this.asciiPortrait || this.asciiPortrait.isResting());
       const shouldSuspend = isHidden || (speedFactor <= 0.0001 && isResting);
 
       if (this.bioHologram?.isVisible()) {
@@ -1836,6 +1847,7 @@ export class PortfolioApp {
     const normX = (clientX / width) * 2 - 1;
     const normY = -(clientY / height) * 2 + 1;
     this.pointer = { x: normX, y: normY };
+    this._hasPointer = true;
 
     if (this.topology && typeof this.topology.setPointer === 'function') {
       this.topology.setPointer(normX, normY);
@@ -1856,6 +1868,7 @@ export class PortfolioApp {
   _clearPointer() {
     if (typeof window === 'undefined') return;
     this.pointer = { x: 0, y: 0 };
+    this._hasPointer = false;
     if (this.topology && typeof this.topology.setPointer === 'function') {
       this.topology.setPointer(null, null);
     }
@@ -2123,6 +2136,8 @@ export class PortfolioApp {
     this.isDestroyed = true;
     this.bioHologram?.dispose();
     this.bioHologram = null;
+    this.asciiPortrait?.dispose();
+    this.asciiPortrait = null;
     this._isLoopRunning = false;
     this._isCameraTransitioning = false;
 
