@@ -312,6 +312,76 @@ describe('ExperiencesAct (Origami Project Sheets & Lifecycle)', () => {
     });
   });
 
+  describe('Preload Of The First Unfold', () => {
+    /** Turns the mock renderer into a GPU boundary: `onDraw` sees the scene exactly as a draw call would. */
+    function observeDraws(h, onDraw) {
+      Object.assign(h.renderer, {
+        getViewport: target => target,
+        getScissor: target => target,
+        getScissorTest: () => false,
+        setViewport: () => {},
+        setScissor: () => {},
+        setScissorTest: () => {},
+        render: () => h.scene.traverse(object => object.isMesh && onDraw(object)),
+      });
+      // The app's frame loop keeps updating the act while shaders compile.
+      h.renderer.compileAsync.mockImplementation(async () => h.act.update(0.016));
+    }
+
+    it('puts every project sheet texture on the GPU before preparation ends', async () => {
+      const h = createExperiencesHarness();
+      const uploaded = new Set();
+      observeDraws(h, mesh => {
+        uploaded.add(mesh.material.normalMap);
+        uploaded.add(mesh.material.roughnessMap);
+      });
+      h.renderer.initTexture = texture => uploaded.add(texture);
+
+      await h.act.prepare();
+
+      for (const { normal, roughness } of sheetMapsList) {
+        expect(uploaded.has(normal)).toBe(true);
+        expect(uploaded.has(roughness)).toBe(true);
+      }
+      h.act.dispose();
+    });
+
+    /** Fake rigs that swap geometry like the real ones: one shape at rest, another while unfolding. */
+    function useFoldingRigs() {
+      const rigs = [];
+      variantMocks.createUnicornOpening.mockImplementation((front, paper) => {
+        const rig = createFakeRig(front, paper);
+        const meshes = [...rig.root.children];
+        const resting = meshes.map(mesh => mesh.geometry);
+        const fragments = new THREE.PlaneGeometry(1, 1);
+        rig.pose = progress => {
+          meshes.forEach((mesh, i) => {
+            mesh.geometry = progress > 0 ? fragments : resting[i];
+          });
+        };
+        rigs.push({ fragments, isClosed: () => meshes.every((mesh, i) => mesh.geometry === resting[i]) });
+        return rig;
+      });
+      return rigs;
+    }
+
+    it('draws the fragments of every origami before preparation ends, then leaves them closed', async () => {
+      const rigs = useFoldingRigs();
+      const h = createExperiencesHarness();
+      const drawn = new Set();
+      observeDraws(h, mesh => drawn.add(mesh.geometry));
+
+      await h.act.prepare();
+
+      expect(rigs).toHaveLength(3);
+      for (const rig of rigs) {
+        expect(drawn.has(rig.fragments)).toBe(true);
+        expect(rig.isClosed()).toBe(true);
+      }
+      h.act.dispose();
+    });
+  });
+
   describe('Sheet Projection & Zero-CPU Idle Loop', () => {
     it('reveals the active sheet aria state only near full unfold and reports isResting() once settled', async () => {
       let nowMs = 2000;
