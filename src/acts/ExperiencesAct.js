@@ -307,9 +307,26 @@ export class ExperiencesAct {
     await this.renderer.compileAsync(this.scene, preparationCamera);
     if (this.disposed) return;
     prewarmSceneStage(this.renderer, this.scene, preparationCamera);
+    this._prewarmFirstUnfold(preparationCamera);
 
     this.statusEl.textContent = STATUS_IDLE_TEXT;
     this.wake();
+  }
+
+  /** Uploads during loading what the first unfold would otherwise send to the GPU mid-animation. */
+  _prewarmFirstUnfold(camera) {
+    // Uploaded one by one: app frames run during compileAsync and swap the foil maps back in.
+    for (const { normal, roughness } of this.sheetMaps) {
+      this.renderer.initTexture?.(normal);
+      this.renderer.initTexture?.(roughness);
+    }
+    // One draw of the fragmented shape creates its vertex buffers; layout() then restores each rig.
+    this.rigs.forEach(rig => {
+      rig.pose(0.5);
+      rig.lastProgress = undefined;
+    });
+    prewarmSceneStage(this.renderer, this.scene, camera);
+    this.layout(0);
   }
 
   getCameraPose(out) {
