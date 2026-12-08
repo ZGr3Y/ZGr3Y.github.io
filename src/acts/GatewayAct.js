@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { disposeThreeObject, prewarmSceneStage } from '../utils/threeUtils.js';
+import { pillStageView } from './pillStageView.js';
 
 const ROOM_NORMALIZED_SIZE = 5.2;
 const ACT0_END_PROGRESS = 0.2;
@@ -54,8 +55,9 @@ export class GatewayAct {
 
     // Pill choice descent waypoint: camera pitches downward to frame open hands holding pills
     // while keeping armchairs and lower half of CRT TV visible in the upper third of the viewport
-    this.act1InteriorCamPos = new THREE.Vector3(this.roomPosition.x - 0.2, 1.72, 5.22);
-    this.act1InteriorLookAt = new THREE.Vector3(this.roomPosition.x - 0.2, -0.94, 0.90);
+    const pillStage = pillStageView(this.roomPosition);
+    this.act1InteriorCamPos = pillStage.eye;
+    this.act1InteriorLookAt = pillStage.target;
 
     // Dynamic camera coordinates and parallax state
     this.currentCamPos = this.act0CamPos.clone();

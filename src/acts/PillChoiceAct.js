@@ -1,7 +1,27 @@
 import * as THREE from 'three';
 import { disposeThreeObject } from '../utils/threeUtils.js';
+import { pillStageView } from './pillStageView.js';
 
 const HAND_NORMALIZED_SIZE = 1.25;
+
+// First-person pose: both hands raised before the viewer, palms in, fingers up, thumbs out.
+// `basis` says where each model's own X, Y and Z axes point as the viewer sees them.
+// Both models face their palm along -X; the human one is a left hand, the robotic a right one.
+const HUMAN_HAND = { side: -1, basis: [[0, 0, -1], [-1, 0, 0], [0, 1, 0]], pillLift: 0.14 };
+const ROBOTIC_HAND = { side: 1, basis: [[0, 0, -1], [0, 1, 0], [1, 0, 0]], pillLift: 0.2 };
+const HAND_ROLL = THREE.MathUtils.degToRad(8); // fingers lean towards the centre
+const HAND_YAW = THREE.MathUtils.degToRad(18); // palms turn towards each other
+const HAND_PITCH = THREE.MathUtils.degToRad(8); // fingertips lean away
+
+// On-screen framing, blended between an upright phone and a wide screen.
+// x and y place the palms in normalized device coordinates.
+const NARROW_FRAME = { aspect: 0.6, x: 0.5, y: -0.55, pillScale: 1.3 };
+const WIDE_FRAME = { aspect: 1.4, x: 0.42, y: -0.45, pillScale: 1 };
+const PALM_DEPTH = 1.81; // distance from the eye
+const HAND_MAX_HEIGHT = 0.66; // of the viewport height
+const HAND_HEIGHT_PER_ASPECT = 0.77; // keeps both hands whole on narrow screens
+const PALM_MAX_SPREAD = 0.67; // x times aspect, so ultra-wide screens do not push the hands apart
+const PILL_HIT_RADIUS = 0.11; // invisible, so a fingertip can find a small capsule
 
 /**
  * PillChoiceAct — Act 02 Scene Coordinator (Creation of Intelligence & Pill Choice)
@@ -70,12 +90,7 @@ export class PillChoiceAct {
       pillId: 'red'
     });
 
-    this.raycastTargets = [
-      this.bluePill.mesh,
-      this.bluePill.haloMesh,
-      this.redPill.mesh,
-      this.redPill.haloMesh
-    ].filter(Boolean);
+    this.raycastTargets = [this.bluePill, this.redPill].flatMap(pill => [pill.mesh, pill.haloMesh, pill.hitMesh]);
 
     // Left and Right Hand containers
     this.leftGroup = new THREE.Group();
@@ -86,20 +101,23 @@ export class PillChoiceAct {
     this.rightGroup.name = 'RoboticHandPillGroup';
     this.rightGroup.add(this.redPill.group);
 
-    // Anchor coordinates relative to Matrix White Room TV center line (roomPosition.x - 0.2)
-    // Symmetrically grounded in lower corners for First-Person POV perspective (fingertips in lower ~38-40% of viewport)
-    const centerX = this.roomPosition.x - 0.2;
-    this.baseLeftPos = new THREE.Vector3(centerX - 0.68, this.roomPosition.y + 0.81, this.roomPosition.z + 3.96);
-    this.baseRightPos = new THREE.Vector3(centerX + 0.65, this.roomPosition.y + 0.86, this.roomPosition.z + 3.96);
-
-    this.leftGroup.position.copy(this.baseLeftPos);
-    this.rightGroup.position.copy(this.baseRightPos);
+    const { eye, target } = pillStageView(this.roomPosition);
+    this._stageEye = eye;
+    this._stageQuaternion = new THREE.Quaternion().setFromRotationMatrix(
+      new THREE.Matrix4().lookAt(eye, target, new THREE.Vector3(0, 1, 0))
+    );
+    this.baseLeftPos = new THREE.Vector3();
+    this.baseRightPos = new THREE.Vector3();
+    this._framedAspect = null;
 
     this.rootGroup.add(this.leftGroup);
     this.rootGroup.add(this.rightGroup);
 
     this._setupLighting();
     this._createFloorGlowPools();
+    this._frameHands();
+    this.leftGroup.position.copy(this.baseLeftPos);
+    this.rightGroup.position.copy(this.baseRightPos);
 
     // Reuse the existing effect meshes and buffers throughout the animation.
     this._effectObjects = [];
@@ -358,6 +376,12 @@ export class PillChoiceAct {
     haloMesh.rotation.copy(mesh.rotation);
     group.add(haloMesh);
 
+    const hitMesh = new THREE.Mesh(new THREE.SphereGeometry(PILL_HIT_RADIUS, 12, 8), new THREE.MeshBasicMaterial());
+    hitMesh.name = `PillHit_${pillId}`;
+    hitMesh.userData = { pill: pillId };
+    hitMesh.visible = false;
+    group.add(hitMesh);
+
     // Strictly localized point light illuminating ONLY its own palm (distance < 0.95 prevents cross-hand bleed)
     const light = new THREE.PointLight(
       pillId === 'blue' ? 0x22d3ee : 0xff3b30,
@@ -382,6 +406,7 @@ export class PillChoiceAct {
       group,
       mesh,
       haloMesh,
+      hitMesh,
       light,
       baseScale: new THREE.Vector3(1, 1, 1),
       baseRotZ,
@@ -727,19 +752,55 @@ export class PillChoiceAct {
    * @private
    */
   _setupLighting() {
-    const centerX = this.roomPosition.x - 0.2;
-
     // Subtle fill light from outer-left so curled right fingers of human hand keep natural dark shading
     const leftRimLight = new THREE.PointLight(0xffd5ae, 0.65, 1.5, 2);
-    leftRimLight.position.set(centerX - 0.92, this.roomPosition.y + 1.3, this.roomPosition.z + 3.7);
-    this.rootGroup.add(leftRimLight);
-    this.lights.push(leftRimLight);
-
     // Cool metallic rim light for right (robotic) hand
     const rightRimLight = new THREE.PointLight(0x9bbce5, 1.5, 1.5, 2);
-    rightRimLight.position.set(centerX + 0.90, this.roomPosition.y + 1.4, this.roomPosition.z + 3.55);
-    this.rootGroup.add(rightRimLight);
-    this.lights.push(rightRimLight);
+    this.rootGroup.add(leftRimLight, rightRimLight);
+    this.lights.push(leftRimLight, rightRimLight);
+  }
+
+  /** Places hands, pills and rim lights for the viewport shape; acts only when the shape changes. */
+  _frameHands() {
+    const aspect = this.camera?.aspect > 0 ? this.camera.aspect : 1.2;
+    if (aspect === this._framedAspect) return;
+    this._framedAspect = aspect;
+
+    const { clamp, lerp, degToRad } = THREE.MathUtils;
+    const t = clamp((aspect - NARROW_FRAME.aspect) / (WIDE_FRAME.aspect - NARROW_FRAME.aspect), 0, 1);
+    const blend = key => lerp(NARROW_FRAME[key], WIDE_FRAME[key], t);
+    const halfHeight = PALM_DEPTH * Math.tan(degToRad(this.camera?.fov ?? 45) / 2);
+    const spread = Math.min(blend('x'), PALM_MAX_SPREAD / aspect) * halfHeight * aspect;
+    const scale = Math.min(HAND_MAX_HEIGHT, HAND_HEIGHT_PER_ASPECT * aspect) * 2 * halfHeight / HAND_NORMALIZED_SIZE;
+
+    const onScreen = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(this._stageQuaternion).add(this._stageEye);
+    this.baseLeftPos.copy(onScreen(-spread, blend('y') * halfHeight, -PALM_DEPTH));
+    this.baseRightPos.copy(onScreen(spread, blend('y') * halfHeight, -PALM_DEPTH));
+
+    const sides = [
+      [this.leftGroup, this.baseLeftPos, this.bluePill, this.lights[0], new THREE.Vector3(-0.24, 0.49, -0.26)],
+      [this.rightGroup, this.baseRightPos, this.redPill, this.lights[1], new THREE.Vector3(0.25, 0.54, -0.41)]
+    ];
+    for (const [group, base, pill, rimLight, rimOffset] of sides) {
+      group.scale.setScalar(scale);
+      pill.group.scale.setScalar(blend('pillScale'));
+      pill.light.distance = 0.65 * Math.min(1, scale);
+      rimLight.position.copy(base).addScaledVector(rimOffset, scale);
+    }
+  }
+
+  /** @returns {THREE.Quaternion} The first-person pose of one hand model. */
+  _handOrientation({ side, basis }) {
+    const pose = new THREE.Euler(-HAND_PITCH, -side * HAND_YAW, side * HAND_ROLL, 'ZYX');
+    const model = new THREE.Matrix4().makeBasis(...basis.map(axis => new THREE.Vector3(...axis)));
+    return this._stageQuaternion.clone()
+      .multiply(new THREE.Quaternion().setFromEuler(pose))
+      .multiply(new THREE.Quaternion().setFromRotationMatrix(model));
+  }
+
+  /** Rests the pill just above the palm, whichever way the palm is turned. */
+  _layPillOnPalm(pill, orientation, lift) {
+    pill.group.position.set(-lift, 0, 0).applyQuaternion(orientation);
   }
 
   /**
@@ -784,8 +845,7 @@ export class PillChoiceAct {
 
     const pivot = new THREE.Group();
     pivot.add(inner);
-    // Orient human left hand in First-Person POV: forearm enters from bottom left corner, palm cupped upward facing viewer
-    pivot.rotation.set(-Math.PI / 2.35, Math.PI / 8.5, -Math.PI / 15);
+    pivot.quaternion.copy(this._handOrientation(HUMAN_HAND));
 
     const container = new THREE.Group();
     container.name = 'HumanHandContainer';
@@ -795,8 +855,7 @@ export class PillChoiceAct {
     this.humanHandModel = container;
     this.leftGroup.add(this.humanHandModel);
 
-    // Position Blue Pill directly in the lower hollow of the human palm next to curled fingertips
-    this.bluePill.group.position.set(0.08, 0.14, 0.02);
+    this._layPillOnPalm(this.bluePill, pivot.quaternion, HUMAN_HAND.pillLift);
   }
 
   /**
@@ -821,38 +880,6 @@ export class PillChoiceAct {
     // Center clone on the hollow of the palm so (0, 0, 0) is the palm bed
     // Analyzed hollow center for robotic_hand.glb: (-0.0127, 0.0495, -0.0004)
     const palmHollow = new THREE.Vector3(-0.0127, 0.0495, -0.0004);
-
-    // Configure open-palm splay for the 4 mechanical fingers around their knuckle pivots (in RootNode cm space)
-    const fingerSplayConfigs = {
-      // Pinky (1st/leftmost finger + knuckle joint)
-      pCube24: { pivot: new THREE.Vector3(0.5, 7.5, -2.4), euler: new THREE.Euler(0.04, 0, 0.02, 'XYZ') },
-      pCube34: { pivot: new THREE.Vector3(0.5, 7.5, -2.4), euler: new THREE.Euler(0.04, 0, 0.02, 'XYZ') },
-      pPipe12: { pivot: new THREE.Vector3(0.5, 7.5, -2.4), euler: new THREE.Euler(0.04, 0, 0.02, 'XYZ') },
-      // Ring (2nd finger + knuckle joint)
-      pCube22: { pivot: new THREE.Vector3(0.5, 7.8, -1.0), euler: new THREE.Euler(0.16, 0, 0.04, 'XYZ') },
-      pCube35: { pivot: new THREE.Vector3(0.5, 7.8, -1.0), euler: new THREE.Euler(0.16, 0, 0.04, 'XYZ') },
-      pPipe11: { pivot: new THREE.Vector3(0.5, 7.8, -1.0), euler: new THREE.Euler(0.16, 0, 0.04, 'XYZ') },
-      // Middle (3rd finger + knuckle joint)
-      pCube21: { pivot: new THREE.Vector3(0.5, 8.0, 0.6), euler: new THREE.Euler(0.28, 0, 0.06, 'XYZ') },
-      pCube36: { pivot: new THREE.Vector3(0.5, 8.0, 0.6), euler: new THREE.Euler(0.28, 0, 0.06, 'XYZ') },
-      pPipe10: { pivot: new THREE.Vector3(0.5, 8.0, 0.6), euler: new THREE.Euler(0.28, 0, 0.06, 'XYZ') },
-      // Index (4th/rightmost top finger + knuckle joint)
-      pCube19: { pivot: new THREE.Vector3(0.5, 7.7, 2.1), euler: new THREE.Euler(0.42, 0, 0.09, 'XYZ') },
-      pCube37: { pivot: new THREE.Vector3(0.5, 7.7, 2.1), euler: new THREE.Euler(0.42, 0, 0.09, 'XYZ') },
-      pPipe9: { pivot: new THREE.Vector3(0.5, 7.7, 2.1), euler: new THREE.Euler(0.42, 0, 0.09, 'XYZ') },
-      // Rounded carbon-fiber thumb dome sitting directly below the Red Pill
-      pCube41: {
-        pivot: new THREE.Vector3(-1.2, 4.0, 0.0),
-        euler: new THREE.Euler(0.08, 0.05, 0.18, 'XYZ'),
-        offset: new THREE.Vector3(-0.95, -1.42, 0.08)
-      },
-      // Flared carbon-fiber lower-right base extending from pCube41 to the bottom-right corner
-      pCube42: {
-        pivot: new THREE.Vector3(-1.2, 4.0, 0.0),
-        euler: new THREE.Euler(0.12, 0.05, 0.18, 'XYZ'),
-        offset: new THREE.Vector3(-0.95, -3.65, 0.25)
-      }
-    };
 
     clone.traverse((child) => {
       if (child.isMesh && child.material) {
@@ -879,17 +906,17 @@ export class PillChoiceAct {
             meshName.includes('pPipe13') ||
             meshName.includes('pPipe14')
           ) {
-            // Deep matte black side-armor plate on the left side of the robotic hand
+            // Deep matte black side-armor plate
             if (cm.color) cm.color.multiplyScalar(0.18);
             if (typeof cm.roughness === 'number') cm.roughness = 0.62;
             if (typeof cm.metalness === 'number') cm.metalness = 0.45;
           } else if (meshName.includes('pCube42') || meshName.includes('pCube41')) {
-            // Dark charcoal woven carbon-fiber thumb/palm pad with glossy specular curve under the Red Pill
+            // Dark charcoal woven carbon-fiber palm pads with glossy specular curve under the Red Pill
             if (cm.color) cm.color.multiplyScalar(0.32);
             if (typeof cm.roughness === 'number') cm.roughness = 0.26;
             if (typeof cm.metalness === 'number') cm.metalness = 0.44;
           } else {
-            // Dark gunmetal splayed fingers catching warm orange-red inner edge highlights
+            // Dark gunmetal fingers and thumb catching warm orange-red inner edge highlights
             if (cm.color) cm.color.multiplyScalar(0.34);
             if (typeof cm.roughness === 'number') cm.roughness = 0.42;
             if (typeof cm.metalness === 'number') cm.metalness = 0.68;
@@ -901,62 +928,25 @@ export class PillChoiceAct {
           ? child.material.map(cloneMat)
           : cloneMat(child.material);
       }
-
-      // Tuck the outer thumb cable loop inside polySurface39 so only the left armor ribbed seam is visible
-      if (child.isMesh && child.name === 'polySurface39_covers_0' && child.geometry) {
-        child.geometry = child.geometry.clone();
-        const posAttr = child.geometry.attributes && child.geometry.attributes.position;
-        if (posAttr && typeof posAttr.getZ === 'function') {
-          for (let i = 0; i < posAttr.count; i++) {
-            const vx = posAttr.getX(i);
-            const vz = posAttr.getZ(i);
-            if (vz > 2.3 && vx < 0.25) {
-              posAttr.setXYZ(i, 0.35, posAttr.getY(i), 1.4);
-            }
-          }
-          posAttr.needsUpdate = true;
-        }
-      }
-
-      // Hide redundant outer thumb (polySurface1) so pCube41+pCube42 forms the bottom-right carbon-fiber thumb pad
-      if (child.name === 'polySurface1') {
-        child.visible = false;
-      } else if (fingerSplayConfigs[child.name]) {
-        const { pivot: p, euler, offset } = fingerSplayConfigs[child.name];
-        child.rotation.copy(euler);
-        child.position.copy(p).sub(p.clone().applyEuler(euler));
-        if (offset) {
-          child.position.add(offset);
-        }
-      }
     });
 
     const inner = new THREE.Group();
     inner.position.copy(palmHollow).negate();
     inner.add(clone);
 
-    // Open-palm orientation matching reference image:
-    // Places the dark side-armor plate on the left, 4 mechanical fingers splayed open across the top,
-    // carbon-fiber thumb pad (pCube41+pCube42) at the bottom-right, and dark mechanical palm hollow in the center.
-    const alignGroup = new THREE.Group();
-    alignGroup.scale.set(-1, 1, 1);
-    alignGroup.add(inner);
-    alignGroup.rotation.set(0, Math.PI, 0);
-
     const pivot = new THREE.Group();
-    pivot.add(alignGroup);
-    pivot.rotation.set(-Math.PI / 2.22, Math.PI / 2.68, -0.05);
+    pivot.add(inner);
+    pivot.quaternion.copy(this._handOrientation(ROBOTIC_HAND));
 
     const container = new THREE.Group();
     container.name = 'RoboticHandContainer';
-    container.scale.set(-scale, scale, scale);
+    container.scale.set(scale, scale, scale);
     container.add(pivot);
 
     this.roboticHandModel = container;
     this.rightGroup.add(this.roboticHandModel);
 
-    // Position Red Pill cleanly in front of the open dark mechanical hollow above the carbon-fiber thumb dome
-    this.redPill.group.position.set(-0.09, 0.28, 0.17);
+    this._layPillOnPalm(this.redPill, pivot.quaternion, ROBOTIC_HAND.pillLift);
   }
 
   /**
@@ -1005,41 +995,9 @@ export class PillChoiceAct {
       floatR = Math.cos(this.elapsedTime * 1.6) * 0.018 * speedFactor;
     }
 
-    // Responsive horizontal framing so both narrow portrait and wide desktop viewports anchor hands in the lower corners
-    const centerX = this.roomPosition.x - 0.2;
-    const aspect = (this.camera && typeof this.camera.aspect === 'number' && this.camera.aspect > 0)
-      ? this.camera.aspect
-      : 1.2;
-    const xAspectScale = aspect < 1.12
-      ? Math.max(0.34, (aspect / 1.12) * 0.90)
-      : Math.min(1.38, aspect / 1.20);
-    const handScale = aspect < 0.85 ? Math.max(0.68, aspect / 0.85) : 1.0;
-
-    this.leftGroup.scale.set(handScale, handScale, handScale);
-    this.rightGroup.scale.set(handScale, handScale, handScale);
-
-    // Scale localized pill PointLight radius proportionally when hands move closer on narrow screens
-    const lightDist = .65 * Math.min(1.0, xAspectScale);
-    if (this.bluePill && this.bluePill.light) {
-      this.bluePill.light.distance = lightDist;
-    }
-    if (this.redPill && this.redPill.light) {
-      this.redPill.light.distance = lightDist;
-    }
-
-    const leftX = centerX + (this.baseLeftPos.x - centerX) * xAspectScale;
-    const rightX = centerX + (this.baseRightPos.x - centerX) * xAspectScale;
-
-    this.leftGroup.position.set(
-      leftX,
-      this.baseLeftPos.y + yRiseOffset + floatL,
-      this.baseLeftPos.z
-    );
-    this.rightGroup.position.set(
-      rightX,
-      this.baseRightPos.y + yRiseOffset + floatR,
-      this.baseRightPos.z
-    );
+    this._frameHands();
+    this.leftGroup.position.copy(this.baseLeftPos).y += yRiseOffset + floatL;
+    this.rightGroup.position.copy(this.baseRightPos).y += yRiseOffset + floatR;
 
     // Subtle capsule breathing tilt keeping signature diagonal angle (/ for blue, \ for red)
     if (speedFactor > 0.0001) {
@@ -1244,8 +1202,7 @@ export class PillChoiceAct {
     this._flightHome = {
       parent: selectedPill.group.parent,
       position: selectedPill.group.position.clone(),
-      quaternion: selectedPill.group.quaternion.clone(),
-      scale: selectedPill.group.scale.clone()
+      quaternion: selectedPill.group.quaternion.clone()
     };
     // Keep the capsule and its light attached to the hand.
     this._flyingPill = selectedPill;
@@ -1278,7 +1235,6 @@ export class PillChoiceAct {
     home.parent.add(group);
     group.position.copy(home.position);
     group.quaternion.copy(home.quaternion);
-    group.scale.copy(home.scale);
     this._flyingPill = null;
     this._flightHome = null;
   }
