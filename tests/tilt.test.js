@@ -240,6 +240,25 @@ describe('PortfolioApp on a phone: the tilt steers the view, the finger only tou
     expect(app.camera.position.x).toBeGreaterThan(still.x + 0.05);
   });
 
+  it('recentres the view when the mouse leaves, but not when a finger lifts off a tilted phone', () => {
+    const desktop = open({ coarse: false });
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: window.innerWidth, clientY: window.innerHeight / 2 }));
+    frames();
+    window.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+    frames(300);
+    expect(app.camera.position.x).toBeCloseTo(desktop.x, 2);
+    app.destroy();
+
+    open();
+    hold(0, 90, 0);
+    hold(350, 90, 0);
+    frames();
+    const tilted = app.camera.position.x;
+    window.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'touch' }));
+    frames();
+    expect(app.camera.position.x).toBeCloseTo(tilted, 3);
+  });
+
   it('resumes an idle scene when the phone moves, not when it is held still', () => {
     open();
     hold(0, 90, 0);

@@ -1258,11 +1258,13 @@ export class PortfolioApp {
       }
     };
 
-    this._onPointerLeave = () => {
+    this._onPointerLeave = (e) => {
       if (document.body.style.cursor === 'pointer') {
         document.body.style.cursor = '';
       }
       this._clearPointer();
+      // A mouse that leaves lets the view recentre; a lifted finger leaves it where the tilt put it
+      if (e?.pointerType !== 'touch') this.view = { x: 0, y: 0 };
     };
 
     this._onKeyDown = (e) => {
