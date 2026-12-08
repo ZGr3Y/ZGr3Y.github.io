@@ -21,6 +21,16 @@ const LOOK = {
   fontWeight: 600,
   /** Same easing as the hologram card. */
   damping: 7,
+  /** The glitch between the greeting and the gaze: length in seconds and number of steps. */
+  glitchSeconds: 0.18,
+  glitchSteps: 4,
+  /** Rows tear in bands of this height; a torn band turns cyan and slides at most this many columns. */
+  glitchBand: 3,
+  glitchShift: 7,
+  /** Share of the characters swapped for random ones. */
+  glitchNoise: 0.12,
+  /** Fixed, so every opening glitches the same way. */
+  glitchSeed: 47,
 };
 
 /** §6: never more device pixels than this per CSS pixel. */
@@ -34,6 +44,15 @@ export function gazeCellFor(x, y, gridCols, gridRows) {
     col: Math.round(((clamp(x) + 1) / 2) * (gridCols - 1)),
     row: Math.round(((1 - clamp(y)) / 2) * (gridRows - 1)),
   };
+}
+
+/** What to show `elapsed` seconds after opening: a greeting frame, a step of the glitch, or the gaze. */
+export function timelineAt(elapsed, { frames, fps }) {
+  const frame = Math.floor(elapsed * fps);
+  if (frame < frames) return { phase: 'intro', frame };
+  const into = Math.max(0, elapsed - frames / fps);
+  if (into >= LOOK.glitchSeconds) return { phase: 'gaze' };
+  return { phase: 'transition', step: Math.floor((into / LOOK.glitchSeconds) * LOOK.glitchSteps) };
 }
 
 /** The longest short side a phone has; tablets start above it. */
@@ -146,8 +165,66 @@ function compose(sheet, left, top, cols, rows) {
   return { lines, colours };
 }
 
+/** A small seeded generator: the same seed always gives the same numbers. */
+function seeded(seed) {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 /**
- * The portrait of the Bio Hologram: one character per sprite pixel, turning towards the cursor.
+ * One step of the holographic glitch between two pictures: bands of rows switch to the new one as
+ * the steps go by, some slide sideways in cyan, and a few characters are scrambled.
+ */
+function glitch(from, to, step, cols, rows) {
+  // The first generator ignores the step, so a band that has switched stays switched.
+  const switching = seeded(LOOK.glitchSeed);
+  const random = seeded(LOOK.glitchSeed + 1 + step);
+  const noise = LOOK.ramp.slice(LOOK.faintest);
+  const scramble = (character) =>
+    random() < LOOK.glitchNoise ? noise[Math.floor(random() * noise.length)] : character;
+
+  const lines = [];
+  const colours = new ImageData(cols, rows);
+  let source = from;
+  let shift = 0;
+  for (let y = 0; y < rows; y += 1) {
+    if (y % LOOK.glitchBand === 0) {
+      source = switching() < (step + 1) / (LOOK.glitchSteps + 1) ? to : from;
+      shift = random() < 0.5 ? Math.round((random() * 2 - 1) * LOOK.glitchShift) : 0;
+    }
+    lines.push(source.lines[y].map((line) => {
+      const slid = shift >= 0 ? (' '.repeat(shift) + line).slice(0, cols) : line.slice(-shift).padEnd(cols);
+      return slid.replace(/\S/g, scramble);
+    }));
+    for (let x = Math.max(0, shift); x < Math.min(cols, cols + shift); x += 1) {
+      const at = (y * cols + x - shift) * 4;
+      colours.data.set(shift ? [...LOOK.cyan, 255] : source.colours.data.subarray(at, at + 4), (y * cols + x) * 4);
+    }
+  }
+  return { lines, colours };
+}
+
+/** Only the pixels of a sprite sheet are kept; the decoded image and its canvas are dropped. */
+async function readPixels(url) {
+  const image = new Image();
+  image.src = url.href;
+  await image.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  context.drawImage(image, 0, 0);
+  return context.getImageData(0, 0, canvas.width, canvas.height);
+}
+
+/**
+ * The portrait of the Bio Hologram: one character per sprite pixel. It greets, comes closer and
+ * then turns towards the cursor.
  * Driven by the existing scene loop; it owns no animation frame and no pointer listener.
  */
 export class AsciiPortrait {
@@ -158,7 +235,9 @@ export class AsciiPortrait {
     this.motion = { x: 0, y: 0 };
     this._context = canvas?.getContext?.('2d') ?? null;
     this._settled = true;
-    this._drawnCell = -1;
+    /** Seconds of animation since the card was opened. */
+    this._elapsed = 0;
+    this._drawnPicture = null;
     this._box = null;
     this._sprites = null;
     this._phone = false;
@@ -183,28 +262,25 @@ export class AsciiPortrait {
     const response = await fetch(manifestUrl);
     if (!response.ok) throw new Error(`HTTP ${response.status} for ${manifestUrl.pathname}`);
     const manifest = await response.json();
-    const image = new Image();
-    image.src = new URL(manifest.gaze.sheet, manifestUrl).href;
     // Without the web font the monospace fallback still draws the portrait.
     const font = document.fonts?.load(`${LOOK.fontWeight} 10px "JetBrains Mono"`).catch(() => {});
-    await Promise.all([image.decode(), font]);
-
-    // Only the pixels are kept; the decoded image and this canvas are dropped.
-    const reader = document.createElement('canvas');
-    reader.width = image.naturalWidth;
-    reader.height = image.naturalHeight;
-    const context = reader.getContext('2d', { willReadFrequently: true });
-    context.drawImage(image, 0, 0);
+    const [intro, gaze] = await Promise.all([
+      readPixels(new URL(manifest.intro.sheet, manifestUrl)),
+      readPixels(new URL(manifest.gaze.sheet, manifestUrl)),
+      font,
+    ]);
     if (this._disposed) return;
     // One pixel per character: the colours of the picture on show.
     const colourLayer = document.createElement('canvas');
     colourLayer.width = manifest.cols;
     colourLayer.height = manifest.rows;
+    // `pictures` fills up as they are first shown.
     this._sprites = {
       manifest,
-      sheet: context.getImageData(0, 0, reader.width, reader.height),
+      intro: { pixels: intro, pictures: [] },
+      gaze: { pixels: gaze, pictures: [] },
+      glitches: [],
       colourLayer,
-      pictures: [],
     };
     this._draw();
   }
@@ -212,10 +288,11 @@ export class AsciiPortrait {
   open() {
     if (this._disposed || !this.canvas) return;
     this.isOpen = true;
-    // Every opening starts facing the visitor.
+    // Every opening starts over: the greeting first, then a face looking straight ahead.
+    this._elapsed = 0;
     this.motion = { x: 0, y: 0 };
     this._settled = false;
-    this._drawnCell = -1;
+    this._drawnPicture = null;
     this.load();
     this.resize();
   }
@@ -240,7 +317,7 @@ export class AsciiPortrait {
     if (side && (this.canvas.width !== side || this.canvas.height !== side)) {
       this.canvas.width = side;
       this.canvas.height = side;
-      this._drawnCell = -1;
+      this._drawnPicture = null;
     }
     this._settled = false;
     this._draw();
@@ -248,38 +325,76 @@ export class AsciiPortrait {
 
   /** `pointer` is the app's cursor (-1…1 over the window), or null when there is none. */
   update({ delta = 0.016, pointer = null } = {}) {
-    if (this._disposed || !this.isOpen) return;
+    // The greeting waits for the sprites, so none of it is lost on a slow connection.
+    if (this._disposed || !this.isOpen || !this._sprites) return;
+    const seconds = Math.max(0, Math.min(delta, 0.1));
+    this._elapsed += seconds;
+    if (this._isGazing()) this._follow(pointer, seconds);
+    this._draw();
+  }
+
+  isResting() {
+    if (this._disposed || !this.isOpen) return true;
+    // Still fetching: stay awake, so the greeting starts as soon as the sprites arrive.
+    if (!this._sprites) return !this._loading;
+    // The greeting and the glitch run on their own: the loop must not sleep through them.
+    return this._isGazing() && this._settled;
+  }
+
+  _isGazing() {
+    return timelineAt(this._elapsed, this._sprites.manifest.intro).phase === 'gaze';
+  }
+
+  /** Eases the face towards the cursor. */
+  _follow(pointer, seconds) {
     const target = gazeTargetFor({
       pointer,
       portrait: this._box,
       viewport: { width: window.innerWidth, height: window.innerHeight },
       phone: this._phone,
     });
-    const ease = 1 - Math.exp(-LOOK.damping * Math.max(0, Math.min(delta, 0.1)));
+    const ease = 1 - Math.exp(-LOOK.damping * seconds);
     this.motion.x += (target.x - this.motion.x) * ease;
     this.motion.y += (target.y - this.motion.y) * ease;
     this._settled = Math.abs(target.x - this.motion.x) + Math.abs(target.y - this.motion.y) < 0.001;
     if (this._settled) this.motion = { ...target };
-    this._draw();
   }
 
-  isResting() {
-    return this._disposed || !this.isOpen || this._settled;
+  /** The picture for this moment. Each one is composed once and kept. */
+  _picture() {
+    const { manifest, intro, gaze, glitches } = this._sprites;
+    const { cols, rows } = manifest;
+    const pictureAt = (cached, index, perRow) => (cached.pictures[index] ??= compose(
+      cached.pixels, (index % perRow) * cols, Math.floor(index / perRow) * rows, cols, rows,
+    ));
+    const greeting = (frame) => pictureAt(intro, frame, manifest.intro.columns);
+    const looking = ({ x, y }) => {
+      const { gridCols, gridRows } = manifest.gaze;
+      const { col, row } = gazeCellFor(x, y, gridCols, gridRows);
+      return pictureAt(gaze, row * gridCols + col, gridCols);
+    };
+
+    const moment = timelineAt(this._elapsed, manifest.intro);
+    if (moment.phase === 'intro') return greeting(moment.frame);
+    if (moment.phase === 'gaze') return looking(this.motion);
+    // From the last greeting frame to the face looking straight ahead.
+    glitches[moment.step] ??= glitch(
+      greeting(manifest.intro.frames - 1), looking({ x: 0, y: 0 }), moment.step, cols, rows,
+    );
+    return glitches[moment.step];
   }
 
   /**
-   * Redraws only when the gaze has moved to another cell of the grid. The characters are written
-   * in white and then coloured in a single pass: a fill colour per character is far too slow.
+   * Redraws only when there is another picture to show. The characters are written in white and
+   * then coloured in a single pass: a fill colour per character is far too slow.
    */
   _draw() {
     if (!this._sprites || !this.isOpen || !this.canvas?.width) return;
-    const { manifest, sheet, colourLayer, pictures } = this._sprites;
-    const { cols, rows, gaze } = manifest;
-    const { col, row } = gazeCellFor(this.motion.x, this.motion.y, gaze.gridCols, gaze.gridRows);
-    const cell = row * gaze.gridCols + col;
-    if (cell === this._drawnCell) return;
-    this._drawnCell = cell;
-    pictures[cell] ??= compose(sheet, col * cols, row * rows, cols, rows);
+    const picture = this._picture();
+    if (picture === this._drawnPicture) return;
+    this._drawnPicture = picture;
+    const { manifest, colourLayer } = this._sprites;
+    const { cols, rows } = manifest;
 
     const context = this._context;
     const side = this.canvas.width;
@@ -293,10 +408,10 @@ export class AsciiPortrait {
     context.fillStyle = '#fff';
     // Stretch the text so that a line of `cols` characters fills the picture exactly.
     context.setTransform(side / context.measureText('0'.repeat(cols)).width, 0, 0, 1, 0, 0);
-    pictures[cell].lines.forEach((pair, y) => {
+    picture.lines.forEach((pair, y) => {
       pair.forEach((line) => context.fillText(line, 0, (y + 0.5) * height));
     });
-    colourLayer.getContext('2d').putImageData(pictures[cell].colours, 0, 0);
+    colourLayer.getContext('2d').putImageData(picture.colours, 0, 0);
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.globalCompositeOperation = 'source-in';
     context.imageSmoothingEnabled = false;
@@ -315,5 +430,6 @@ export class AsciiPortrait {
     this._context = null;
     if (this._sprites) this._sprites.colourLayer.width = 0;
     this._sprites = null;
+    this._drawnPicture = null;
   }
 }

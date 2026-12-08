@@ -1,5 +1,23 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { AsciiPortrait, gazeCellFor, gazeTargetFor, glyphFor, isPhone, tint } from '../src/ui/AsciiPortrait.js';
+import { AsciiPortrait, gazeCellFor, gazeTargetFor, glyphFor, isPhone, timelineAt, tint } from '../src/ui/AsciiPortrait.js';
+
+describe('ASCII portrait: greeting, glitch, gaze (Issue #47)', () => {
+  // Two seconds of greeting.
+  const intro = { frames: 48, fps: 24 };
+
+  it('plays the greeting at its own frame rate, whatever the screen refresh', () => {
+    expect(timelineAt(0, intro)).toEqual({ phase: 'intro', frame: 0 });
+    expect(timelineAt(0.5, intro)).toEqual({ phase: 'intro', frame: 12 });
+    expect(timelineAt(1.99, intro)).toEqual({ phase: 'intro', frame: 47 });
+  });
+
+  it('glitches for under a fifth of a second after the last frame, then hands over to the gaze', () => {
+    expect(timelineAt(2, intro)).toEqual({ phase: 'transition', step: 0 });
+    expect(timelineAt(2.14, intro).phase).toBe('transition');
+    expect(timelineAt(2.14, intro).step).toBeGreaterThan(0);
+    expect(timelineAt(2.2, intro)).toEqual({ phase: 'gaze' });
+  });
+});
 
 describe('ASCII portrait: which gaze cell to show (Issue #47)', () => {
   it('maps the gaze to a cell of the grid, row 0 at the top like the screen', () => {
