@@ -464,7 +464,8 @@ html, body {
 @media (min-width: 769px) {
   .station-card.gateway-card {
     /* Picture and text grow with the height of the screen; the text is sized in em from here. */
-    --portrait-size: clamp(120px, calc(100dvh - 252px), max(340px, min(42dvh, 460px)));
+    /* The width limit leaves room for the text on tall, narrow windows such as an upright tablet. */
+    --portrait-size: min(42vw, clamp(120px, calc(100dvh - 252px), max(340px, min(42dvh, 460px))));
     font-size: clamp(1rem, 1.7dvh, 1.15rem);
     display: grid;
     grid-template-columns: var(--portrait-size) minmax(min(100%, 260px), 1fr);
@@ -483,6 +484,7 @@ html, body {
   .holo-portrait { width: var(--portrait-size); }
   /* On short screens only the bio scrolls. */
   .holo-content {
+    -webkit-overflow-scrolling: touch;
     max-height: calc(100dvh - 242px);
     margin: -4px -6px;
     padding: 4px 6px;
