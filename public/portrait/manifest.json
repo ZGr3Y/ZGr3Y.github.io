@@ -4,14 +4,14 @@
   "cellAspect": 0.6,
   "intro": {
     "sheet": "intro.webp",
-    "frames": 168,
+    "frames": 46,
     "fps": 24,
     "columns": 12
   },
   "gaze": {
     "sheet": "gaze.webp",
-    "gridCols": 9,
-    "gridRows": 7,
+    "gridCols": 15,
+    "gridRows": 9,
     "yawRange": 26,
     "pitchRange": 18
   }

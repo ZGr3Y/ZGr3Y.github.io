@@ -22,11 +22,11 @@ async function coverageOfTiles(sheet, tiles, tilesPerRow, width, height) {
 }
 
 describe('ASCII portrait assets (Issue #47)', () => {
-  it('ships a 80×48 portrait with a 9×7 gaze grid', () => {
+  it('ships a 80×48 portrait with a 15×9 gaze grid', () => {
     const manifest = readManifest();
 
     expect(manifest).toMatchObject({ cols: 80, rows: 48, cellAspect: 0.6 });
-    expect(manifest.gaze).toMatchObject({ gridCols: 9, gridRows: 7 });
+    expect(manifest.gaze).toMatchObject({ gridCols: 15, gridRows: 9 });
     expect(manifest.intro.fps).toBe(24);
   });
 
@@ -35,7 +35,7 @@ describe('ASCII portrait assets (Issue #47)', () => {
     const gazeSheet = await sharp(path.join(portraitDir, gaze.sheet)).metadata();
     const introSheet = await sharp(path.join(portraitDir, intro.sheet)).metadata();
 
-    expect(gazeSheet).toMatchObject({ format: 'webp', width: 9 * cols, height: 7 * rows, hasAlpha: true });
+    expect(gazeSheet).toMatchObject({ format: 'webp', width: 15 * cols, height: 9 * rows, hasAlpha: true });
     expect(introSheet).toMatchObject({
       format: 'webp',
       width: intro.columns * cols,
@@ -47,7 +47,7 @@ describe('ASCII portrait assets (Issue #47)', () => {
   it('shows a person against a removed background in every frame', async () => {
     const { cols, rows, intro, gaze } = readManifest();
     const coverage = [
-      ...(await coverageOfTiles(gaze.sheet, 63, 9, cols, rows)),
+      ...(await coverageOfTiles(gaze.sheet, gaze.gridCols * gaze.gridRows, gaze.gridCols, cols, rows)),
       ...(await coverageOfTiles(intro.sheet, intro.frames, intro.columns, cols, rows)),
     ];
 

@@ -5,17 +5,17 @@
   "cellAspect": 0.6,
   "fps": 24,
   "intro": {
-    "segments": [[0.9, 2.3], [2.9, 8.5]],
+    "segments": [[0.7, 2.6]],
     "sheetColumns": 12
   },
   "gaze": {
-    "gridCols": 9,
-    "gridRows": 7,
+    "gridCols": 15,
+    "gridRows": 9,
     "yawRange": 26,
     "pitchRange": 18,
     "gazeWindow": [9, 44.5],
     "neutralWindow": [8.3, 8.6],
     "maxBlink": 0.55,
-    "maxCellsOff": 1.25
+    "maxCellsOff": 1.75
   }
 }
