@@ -54,7 +54,7 @@ describe('TiltInput: the phone as a window into the room', () => {
     expect(view().x).toBeLessThan(0.05);
   });
 
-  it('ignores the tremor of a hand, so a still phone lets the scene sleep', () => {
+  it('ignores the tremor of a hand, so a still phone lets Idle Damping take over', () => {
     const { views, hold } = listen();
     hold(0, 90, 0);
     for (let i = 0; i < 200; i++) hold(i % 2 ? 0.15 : 359.85, 90 + (i % 3) * 0.1, 0);
@@ -94,6 +94,13 @@ describe('TiltInput: the phone as a window into the room', () => {
     expect(view().y).toBeCloseTo(0, 5);
     hold(70, 0, -90);
     expect(view().x).toBeGreaterThan(0.5);
+  });
+
+  it('works on a phone without a gyroscope, which reports no compass angle', () => {
+    const { hold, view } = listen();
+    hold(null, 90, 0);
+    hold(null, 100, 0);
+    expect(view().y).toBeGreaterThan(0.5);
   });
 
   it('stays out of the way when the viewer asked for reduced motion', () => {
@@ -143,17 +150,17 @@ describe('TiltInput: the phone as a window into the room', () => {
     }
   });
 
-  it('lets go of the sensor when stopped, even with the permission still pending', async () => {
+  it('lets go of the sensor when disposed, even with the permission still pending', async () => {
     const running = listen();
     running.hold(0, 90, 0);
-    running.tilt.stop();
+    running.tilt.dispose();
     running.hold(340, 90, 0);
     expect(running.views).toHaveLength(0);
 
     const target = phone();
     target.DeviceOrientationEvent = { requestPermission: async () => 'granted' };
     const pending = listen(target);
-    pending.tilt.stop();
+    pending.tilt.dispose();
     await settled();
     pending.hold(0, 90, 0);
     pending.hold(340, 90, 0);
@@ -233,7 +240,7 @@ describe('PortfolioApp on a phone: the tilt steers the view, the finger only tou
     expect(app.camera.position.x).toBeGreaterThan(still.x + 0.05);
   });
 
-  it('wakes a sleeping scene when the phone moves, not when it is held still', () => {
+  it('resumes an idle scene when the phone moves, not when it is held still', () => {
     open();
     hold(0, 90, 0);
     app._isLoopRunning = false;
@@ -278,6 +285,60 @@ describe('PortfolioApp on a phone: the tilt steers the view, the finger only tou
         expect(Math.abs(spot.x)).toBeLessThan(0.9);
         expect(spot.y).toBeGreaterThan(-0.82); // clear of the bottom navigation
       }
+    }
+  });
+
+  it('does not wake the unicorns, which ignore the tilt', async () => {
+    open();
+    app.journeyState.selectBranch('red');
+    await app.navigateTo(1);
+    frames(400);
+    app._isLoopRunning = false;
+    hold(0, 90, 0);
+    hold(340, 90, 0);
+    expect(app.isLoopRunning()).toBe(false);
+  });
+
+  it('lets the scene go idle under the small sway of a hand, in the Arsenal too', async () => {
+    for (const station of [0, 2]) {
+      open();
+      if (station) {
+        app.journeyState.selectBranch('blue');
+        await app.navigateTo(station);
+      }
+      frames(400);
+      hold(0, 90, 0);
+      hold(350, 90, 0); // a real turn
+      frames();
+      const activity = vi.spyOn(app.idleManager, 'recordActivity');
+      for (let i = 0; i < 40; i++) {
+        hold(i % 2 ? 350.5 : 349.5, 90, 0);
+        frames(1);
+      }
+      expect(activity).not.toHaveBeenCalled();
+      app.destroy();
+    }
+  });
+
+  it('comes to rest under a swaying hand once the scene has gone quiet', async () => {
+    for (const station of [0, 2]) {
+      open();
+      if (station) {
+        app.journeyState.selectBranch('blue');
+        await app.navigateTo(station);
+      }
+      frames(400);
+      hold(0, 90, 0);
+      hold(350, 90, 0);
+      frames();
+      const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 20000); // quiet seconds go by
+      for (let i = 0; i < 300; i++) {
+        if (i % 6 === 0) hold(i % 12 ? 350.5 : 349.5, 90, 0); // ten times a second
+        if (app.isLoopRunning()) frames(1);
+      }
+      expect(app.isLoopRunning()).toBe(false);
+      later.mockRestore();
+      app.destroy();
     }
   });
 });

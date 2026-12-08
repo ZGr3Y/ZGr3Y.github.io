@@ -20,7 +20,7 @@ export class TiltInput {
     this.onTilt = onTilt;
     this.target = target;
     this.now = now;
-    this._stopped = false;
+    this._disposed = false;
     this._rest = null;
     this._angle = 0;
     this._time = 0;
@@ -32,9 +32,9 @@ export class TiltInput {
   }
 
   start() {
-    const prefers = query => this.target.matchMedia?.(query).matches;
+    const matches = query => this.target.matchMedia?.(query).matches;
     // A phone or tablet only: on a computer the mouse keeps steering.
-    if (!prefers('(pointer: coarse)') || prefers('(prefers-reduced-motion: reduce)')) return;
+    if (!matches('(pointer: coarse)') || matches('(prefers-reduced-motion: reduce)')) return;
     const sensor = this.target.DeviceOrientationEvent;
     if (typeof sensor?.requestPermission !== 'function') return this._listen();
     const ask = () => sensor.requestPermission().then(answer => {
@@ -42,20 +42,20 @@ export class TiltInput {
     });
     // Most browsers answer at once. iOS refuses until a tap asks (the loader's, usually).
     ask().catch(() => {
-      if (this._stopped) return;
+      if (this._disposed) return;
       this._askOnTap = () => ask().catch(() => {});
       this.target.addEventListener('click', this._askOnTap, { capture: true, once: true });
     });
   }
 
-  stop() {
-    this._stopped = true;
+  dispose() {
+    this._disposed = true;
     this.target.removeEventListener('click', this._askOnTap, { capture: true });
     this.target.removeEventListener('deviceorientation', this._onOrientation);
   }
 
   _listen() {
-    if (!this._stopped) this.target.addEventListener('deviceorientation', this._onOrientation);
+    if (!this._disposed) this.target.addEventListener('deviceorientation', this._onOrientation);
   }
 
   _screenAngle() {
@@ -63,8 +63,9 @@ export class TiltInput {
   }
 
   _handleOrientation({ alpha, beta, gamma }) {
-    if (alpha === null || beta === null || gamma === null) return;
-    this._attitude.setFromEuler(this._euler.set(degToRad(beta), degToRad(gamma), degToRad(alpha), 'ZXY'));
+    // Without a gyroscope alpha is missing; the two tilts from gravity are enough.
+    if (beta === null || gamma === null) return;
+    this._attitude.setFromEuler(this._euler.set(degToRad(beta), degToRad(gamma), degToRad(alpha ?? 0), 'ZXY'));
     const angle = this._screenAngle();
     if (angle !== this._angle) {
       this._angle = angle;

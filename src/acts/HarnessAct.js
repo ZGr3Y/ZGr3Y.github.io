@@ -20,6 +20,8 @@ const SCREEN_POP_SCALE = 0.018;
 
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']);
 
+const TILT_GAIN = 2;
+
 /**
  * Blue Branch (Arsenal / Surveillance Room) Act Coordinator.
  * Stages the `surveillance_room.glb` 3D environment on the Blue door branch,
@@ -496,11 +498,9 @@ export class HarnessAct {
     };
   }
 
-  /** Leans the room towards the phone's tilt, twice as far as the mouse does: a small screen hides it. */
+  /** Leans the room towards the phone's tilt, further than the mouse does: a small screen hides it. */
   setViewOffset({ x, y }) {
-    if (!this.active || (this._parallaxTarget.x === 2 * x && this._parallaxTarget.y === 2 * y)) return;
-    this._parallaxTarget.set(2 * x, 2 * y);
-    this.wake();
+    if (this.active) this._parallaxTarget.set(x * TILT_GAIN, y * TILT_GAIN);
   }
 
   /**

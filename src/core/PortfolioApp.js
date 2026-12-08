@@ -21,6 +21,8 @@ import { HarnessAct, HARNESS_BG_COLOR } from '../acts/HarnessAct.js';
 import { trapFocus } from '../utils/a11yUtils.js';
 import { applySceneAnisotropy, resolveMaxAnisotropy } from '../utils/threeUtils.js';
 
+const TILT_WAKE = 0.12; // share of the full tilt (about 2 degrees) that counts as a real turn
+
 /**
  * PortfolioApp — Primary Application Root Seam
  * Coordinates lifecycle, station state, 3D cloud mesh rendering, and external accessibility interfaces.
@@ -68,6 +70,7 @@ export class PortfolioApp {
     this._hasPointer = false;
     this.tiltInput = null;
     this._tiltSteers = false;
+    this._tiltWokeAt = { x: 0, y: 0 };
     this.idleManager = null;
     this._animFrameId = null;
     this._isLoopRunning = false;
@@ -1481,8 +1484,15 @@ export class PortfolioApp {
       // On a phone the finger does not steer the view: holding and turning the phone does
       this.tiltInput = new TiltInput({
         onTilt: (view) => {
+          const turn = Math.hypot(view.x - this._tiltWokeAt.x, view.y - this._tiltWokeAt.y);
+          const realTurn = turn >= TILT_WAKE && this._viewMovesScene();
+          // A hand's sway is followed while the scene runs. Once it has gone idle only a real turn
+          // counts, so the sway cannot keep the camera from coming to rest.
+          if (!realTurn && this.idleManager?.isIdle()) return;
           this.view = view;
           this._tiltSteers = true;
+          if (!realTurn) return;
+          this._tiltWokeAt = view;
           this.idleManager?.recordActivity();
           this._resumeLoop();
         }
@@ -1898,6 +1908,15 @@ export class PortfolioApp {
   }
 
   /**
+   * Whether the scene on screen leans with the view; elsewhere a tilt changes nothing.
+   * @private
+   */
+  _viewMovesScene() {
+    if (this._branchCameraOwner) return this._branchCameraOwner === 'blue';
+    return this.getActiveStation().id === 'gateway';
+  }
+
+  /**
    * Resumes the animation loop if it was suspended during idle
    * @private
    */
@@ -2179,7 +2198,7 @@ export class PortfolioApp {
       window.removeEventListener('touchend', this._onTouchEnd);
       window.removeEventListener('touchcancel', this._onTouchCancel);
     }
-    this.tiltInput?.stop();
+    this.tiltInput?.dispose();
     this.tiltInput = null;
 
     if (this.placeholderMesh) {
