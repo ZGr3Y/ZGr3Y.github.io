@@ -355,7 +355,7 @@ html, body {
 .station-card.gateway-card .hero-role {
   flex-wrap: wrap;
   gap: 5px 8px;
-  font-size: 0.72rem;
+  font-size: 0.76rem;
 }
 
 .station-card.gateway-card .hero-title,
@@ -365,7 +365,7 @@ html, body {
 }
 
 .station-card.gateway-card .hero-bio {
-  font-size: 0.82rem;
+  font-size: 0.9rem;
   line-height: 1.7;
   color: #cce9f0;
   text-shadow: none;
@@ -382,7 +382,7 @@ html, body {
   color: #c9f4fc;
   box-shadow: none;
   backdrop-filter: none;
-  font-size: 0.74rem;
+  font-size: 0.8rem;
   font-weight: 500;
   transition: background-color 180ms ease, border-color 180ms ease;
 }
@@ -443,7 +443,7 @@ html, body {
 .holo-portrait {
   flex-shrink: 0;
   align-self: center;
-  width: min(240px, 68vw, 32dvh);
+  width: min(270px, 72vw, 34dvh);
   aspect-ratio: 1;
 }
 
@@ -463,14 +463,22 @@ html, body {
 
 @media (min-width: 769px) {
   .station-card.gateway-card {
-    --portrait-size: clamp(120px, calc(100dvh - 252px), 320px);
+    /* Picture and text grow with the height of the screen; the text is sized in em from here. */
+    --portrait-size: clamp(120px, calc(100dvh - 252px), max(340px, min(42dvh, 460px)));
+    font-size: clamp(1rem, 1.7dvh, 1.15rem);
     display: grid;
     grid-template-columns: var(--portrait-size) minmax(min(100%, 260px), 1fr);
-    column-gap: 24px;
+    column-gap: 2em;
     align-items: center;
-    width: min(760px, calc(100vw - 32px));
-    max-width: 760px;
+    width: min(calc(var(--portrait-size) + 27em + 90px), calc(100vw - 32px));
+    max-width: none;
+    padding: 24px 30px;
   }
+  .station-card.gateway-card .station-badge { font-size: 0.68em; }
+  .station-card.gateway-card .hero-name { font-size: 2em; }
+  .station-card.gateway-card .hero-role { font-size: 0.86em; }
+  .station-card.gateway-card .hero-bio { font-size: 0.98em; }
+  .station-card.gateway-card .btn { font-size: 0.88em; }
   .holo-body { display: contents; }
   .holo-portrait { width: var(--portrait-size); }
   /* On short screens only the bio scrolls. */
