@@ -9,7 +9,7 @@ const LOOK = {
   gamma: 1.5,
   /** Local contrast: each cell is pushed away from its surroundings, to keep eyes and mouth. */
   contrast: 2,
-  contrastRadius: 4,
+  contrastRadius: 3,
   /** Below this opacity (0…255) a cell is background and stays empty. */
   alphaFloor: 170,
   cyan: [165, 233, 247],

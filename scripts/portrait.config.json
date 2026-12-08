@@ -1,7 +1,7 @@
 {
   "source": "scripts/assets/portrait/take.mp4",
   "crop": { "x": 214, "y": 56, "size": 384 },
-  "cols": 100,
+  "cols": 80,
   "cellAspect": 0.6,
   "fps": 24,
   "intro": {

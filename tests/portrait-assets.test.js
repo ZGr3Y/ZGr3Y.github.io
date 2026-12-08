@@ -22,10 +22,10 @@ async function coverageOfTiles(sheet, tiles, tilesPerRow, width, height) {
 }
 
 describe('ASCII portrait assets (Issue #47)', () => {
-  it('ships a 100×60 portrait with a 9×7 gaze grid', () => {
+  it('ships a 80×48 portrait with a 9×7 gaze grid', () => {
     const manifest = readManifest();
 
-    expect(manifest).toMatchObject({ cols: 100, rows: 60, cellAspect: 0.6 });
+    expect(manifest).toMatchObject({ cols: 80, rows: 48, cellAspect: 0.6 });
     expect(manifest.gaze).toMatchObject({ gridCols: 9, gridRows: 7 });
     expect(manifest.intro.fps).toBe(24);
   });

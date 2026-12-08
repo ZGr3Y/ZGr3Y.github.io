@@ -1,6 +1,6 @@
 {
-  "cols": 100,
-  "rows": 60,
+  "cols": 80,
+  "rows": 48,
   "cellAspect": 0.6,
   "intro": {
     "sheet": "intro.webp",

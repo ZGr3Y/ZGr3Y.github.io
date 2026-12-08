@@ -443,7 +443,7 @@ html, body {
 .holo-portrait {
   flex-shrink: 0;
   align-self: center;
-  width: min(200px, 60vw);
+  width: min(240px, 68vw, 32dvh);
   aspect-ratio: 1;
 }
 
@@ -463,13 +463,13 @@ html, body {
 
 @media (min-width: 769px) {
   .station-card.gateway-card {
-    --portrait-size: clamp(120px, calc(100dvh - 252px), 280px);
+    --portrait-size: clamp(120px, calc(100dvh - 252px), 320px);
     display: grid;
     grid-template-columns: var(--portrait-size) minmax(min(100%, 260px), 1fr);
     column-gap: 24px;
     align-items: center;
-    width: min(720px, calc(100vw - 32px));
-    max-width: 720px;
+    width: min(760px, calc(100vw - 32px));
+    max-width: 760px;
   }
   .holo-body { display: contents; }
   .holo-portrait { width: var(--portrait-size); }
