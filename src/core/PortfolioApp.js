@@ -3,6 +3,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { STATIONS } from '../stations/stationsData.js';
 import { IdleManager } from './IdleManager.js';
+import { TiltInput } from './TiltInput.js';
 import { AssetLibrary } from './AssetLibrary.js';
 import { LoaderController } from './LoaderController.js';
 import { LoaderUI } from '../ui/Loader.js';
@@ -13,12 +14,15 @@ import { JourneyHud } from '../ui/JourneyHud.js';
 import { CreditsDialog } from '../ui/CreditsDialog.js';
 import { BioHologram } from '../ui/BioHologram.js';
 import { AsciiPortrait } from '../ui/AsciiPortrait.js';
+import { WebglNotice } from '../ui/WebglNotice.js';
 import { GatewayAct } from '../acts/GatewayAct.js';
 import { PillChoiceAct } from '../acts/PillChoiceAct.js';
 import { ExperiencesAct } from '../acts/ExperiencesAct.js';
 import { HarnessAct, HARNESS_BG_COLOR } from '../acts/HarnessAct.js';
 import { trapFocus } from '../utils/a11yUtils.js';
 import { applySceneAnisotropy, resolveMaxAnisotropy } from '../utils/threeUtils.js';
+
+const TILT_WAKE = 0.12; // share of the full tilt (about 2 degrees) that counts as a real turn
 
 /**
  * PortfolioApp — Primary Application Root Seam
@@ -62,8 +66,13 @@ export class PortfolioApp {
     this.pillChoiceAct = null;
     this.experiencesAct = null;
     this.harnessAct = null;
-    this.pointer = { x: 0, y: 0 };
+    this.pointer = { x: 0, y: 0 }; // what is being touched or hovered
+    this.view = { x: 0, y: 0 }; // what the scenes lean towards: the mouse, or the phone's tilt
     this._hasPointer = false;
+    this.tiltInput = null;
+    this._tiltSteers = false;
+    this.webglNotice = null;
+    this._tiltWokeAt = { x: 0, y: 0 };
     this.idleManager = null;
     this._animFrameId = null;
     this._isLoopRunning = false;
@@ -146,6 +155,11 @@ export class PortfolioApp {
 
     if (this.canvas) {
       this._initThree();
+      if (!this.renderer && this.container && typeof document !== 'undefined') {
+        const contacts = this.stations.find((station) => station.id === 'transmission');
+        this.webglNotice = new WebglNotice({ channels: contacts?.channels });
+        this.webglNotice.mount(this.container);
+      }
     }
   }
 
@@ -804,7 +818,7 @@ export class PortfolioApp {
     if (!this.bioHologram?.isVisible() || !this.camera || !this.gatewayAct) return;
     this.bioHologram.update({
       delta,
-      pointer: this.pointer,
+      pointer: this.view,
       camera: this.camera,
       source: this.gatewayAct.getTvScreenWorldPosition(),
       idle: this.idleManager?.getSpeedFactor() === 0
@@ -1227,7 +1241,7 @@ export class PortfolioApp {
     };
 
     this._onPointerMove = (e) => {
-      this._updatePointerFromClient(e.clientX, e.clientY);
+      this._updatePointerFromClient(e.clientX, e.clientY, { steersView: e.pointerType !== 'touch' });
       if (this.gatewayAct && this.pointer && this.camera && this.getActiveStation().id === 'gateway') {
         const prog = this.journeyState ? this.journeyState.getProgress() : 0;
         const isLoaderDone = !this.loaderController || this.loaderController.isCompleted();
@@ -1244,11 +1258,13 @@ export class PortfolioApp {
       }
     };
 
-    this._onPointerLeave = () => {
+    this._onPointerLeave = (e) => {
       if (document.body.style.cursor === 'pointer') {
         document.body.style.cursor = '';
       }
       this._clearPointer();
+      // A mouse that leaves lets the view recentre; a lifted finger leaves it where the tilt put it
+      if (e?.pointerType !== 'touch') this.view = { x: 0, y: 0 };
     };
 
     this._onKeyDown = (e) => {
@@ -1330,7 +1346,7 @@ export class PortfolioApp {
           this._touchStartCanScrollDown = false;
           this._touchStartCanScrollUp = false;
         }
-        this._updatePointerFromClient(e.touches[0].clientX, e.touches[0].clientY);
+        this._updatePointerFromClient(e.touches[0].clientX, e.touches[0].clientY, { steersView: false });
       } else {
         this._touchStartX = null;
         this._touchStartY = null;
@@ -1343,7 +1359,7 @@ export class PortfolioApp {
       if (this._isNavigationBlocked()) return;
       if (e.touches && e.touches.length > 0) {
         const touch = e.touches[0];
-        this._updatePointerFromClient(touch.clientX, touch.clientY);
+        this._updatePointerFromClient(touch.clientX, touch.clientY, { steersView: false });
       }
     };
 
@@ -1410,7 +1426,7 @@ export class PortfolioApp {
     this._onPointerDown = (e) => {
       if (typeof window === 'undefined') return;
       if (e && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
-        this._updatePointerFromClient(e.clientX, e.clientY);
+        this._updatePointerFromClient(e.clientX, e.clientY, { steersView: e.pointerType !== 'touch' });
       } else {
         if (this.idleManager) {
           this.idleManager.recordActivity();
@@ -1473,6 +1489,24 @@ export class PortfolioApp {
       window.addEventListener('touchmove', this._onTouchMove, { passive: true });
       window.addEventListener('touchend', this._onTouchEnd);
       window.addEventListener('touchcancel', this._onTouchCancel);
+
+      // On a phone the finger does not steer the view: holding and turning the phone does
+      this.tiltInput = new TiltInput({
+        onTilt: (view) => {
+          const turn = Math.hypot(view.x - this._tiltWokeAt.x, view.y - this._tiltWokeAt.y);
+          const realTurn = turn >= TILT_WAKE && this._viewMovesScene();
+          // A hand's sway is followed while the scene runs. Once it has gone idle only a real turn
+          // counts, so the sway cannot keep the camera from coming to rest.
+          if (!realTurn && this.idleManager?.isIdle()) return;
+          this.view = view;
+          this._tiltSteers = true;
+          if (!realTurn) return;
+          this._tiltWokeAt = view;
+          this.idleManager?.recordActivity();
+          this._resumeLoop();
+        }
+      });
+      this.tiltInput.start();
     }
 
     // Start render animation loop
@@ -1539,7 +1573,7 @@ export class PortfolioApp {
       if (this.gatewayAct && isGatewayStation && !this._isCameraTransitioning && !activeBranchMode) {
         this.gatewayAct.update({
           progress: currentProgress,
-          pointer: this.pointer || { x: 0, y: 0 },
+          pointer: this.view,
           delta,
           speedFactor,
           branch: this.pillChoiceAct?.selectedBranch,
@@ -1571,6 +1605,7 @@ export class PortfolioApp {
       if (this.harnessAct) {
         const blueSettled = blueActive && !this._cameraFlight;
         this.harnessAct.setActive(blueSettled);
+        if (this._tiltSteers) this.harnessAct.setViewOffset(this.view);
         if (this._cameraFlight) {
           const flightProgress = this._cameraFlight.elapsed / Math.max(0.001, this._cameraFlight.duration);
           if ((blueActive && flightProgress > 0.35) || this._cameraFlight.leavingBlue) {
@@ -1595,7 +1630,7 @@ export class PortfolioApp {
         this.journeyScene.update(
           delta,
           speedFactor,
-          this.pointer,
+          this.view,
           this.journeyState ? this.journeyState.getProgress() : 0
         );
       }
@@ -1841,9 +1876,11 @@ export class PortfolioApp {
    * Normalizes viewport client coordinates [-1.0 to 1.0], updates topology pointer if present, records activity, and wakes loop
    * @param {number} clientX
    * @param {number} clientY
+   * @param {Object} [options]
+   * @param {boolean} [options.steersView=true] - False for a finger, which touches but does not steer
    * @private
    */
-  _updatePointerFromClient(clientX, clientY) {
+  _updatePointerFromClient(clientX, clientY, { steersView = true } = {}) {
     if (typeof window === 'undefined') return;
     const width = window.innerWidth || 800;
     const height = window.innerHeight || 600;
@@ -1851,6 +1888,7 @@ export class PortfolioApp {
     const normY = -(clientY / height) * 2 + 1;
     this.pointer = { x: normX, y: normY };
     this._hasPointer = true;
+    if (steersView) this.view = this.pointer;
 
     if (this.topology && typeof this.topology.setPointer === 'function') {
       this.topology.setPointer(normX, normY);
@@ -1876,6 +1914,15 @@ export class PortfolioApp {
       this.topology.setPointer(null, null);
     }
     this._resumeLoop();
+  }
+
+  /**
+   * Whether the scene on screen leans with the view; elsewhere a tilt changes nothing.
+   * @private
+   */
+  _viewMovesScene() {
+    if (this._branchCameraOwner) return this._branchCameraOwner === 'blue';
+    return this.getActiveStation().id === 'gateway';
   }
 
   /**
@@ -2160,6 +2207,10 @@ export class PortfolioApp {
       window.removeEventListener('touchend', this._onTouchEnd);
       window.removeEventListener('touchcancel', this._onTouchCancel);
     }
+    this.tiltInput?.dispose();
+    this.tiltInput = null;
+    this.webglNotice?.dispose();
+    this.webglNotice = null;
 
     if (this.placeholderMesh) {
       if (this.placeholderMesh.geometry) this.placeholderMesh.geometry.dispose();

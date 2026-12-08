@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as THREE from 'three';
 import { PillChoiceAct } from '../src/acts/PillChoiceAct.js';
+import { pillStageView } from '../src/acts/pillStageView.js';
 import { JourneyState } from '../src/core/JourneyState.js';
 import { PortfolioApp } from '../src/core/PortfolioApp.js';
 
@@ -46,7 +47,7 @@ describe('Ticket 06: Act Pill Choice (Human Blue / Robotic Red Hands & Gated Bra
       expect(scene.children).not.toContain(act.rootGroup);
     });
 
-    it('normalizes human and robotic hand models and adds them with open palm orientations', () => {
+    it('normalizes human and robotic hand models and keeps the robotic thumb and palm pads in place', () => {
       const scene = new THREE.Scene();
       const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
       const act = new PillChoiceAct({ scene, camera });
@@ -83,7 +84,7 @@ describe('Ticket 06: Act Pill Choice (Human Blue / Robotic Red Hands & Gated Bra
       expect(sharedRobotMat.side).toBe(THREE.FrontSide);
       expect(sharedRobotMat.color.getHex()).toBe(0xffffff);
 
-      // Verify pCube41 & pCube42 remain visible as the carbon-fiber thumb pad while polySurface1 is hidden
+      // The model's own thumb (polySurface1) and palm pads (pCube41, pCube42) stay where the artist put them
       let cloned41 = null;
       let cloned42 = null;
       let clonedPoly1 = null;
@@ -92,14 +93,108 @@ describe('Ticket 06: Act Pill Choice (Human Blue / Robotic Red Hands & Gated Bra
         if (c.name === 'pCube42') cloned42 = c;
         if (c.name === 'polySurface1') clonedPoly1 = c;
       });
-      expect(cloned41.visible).toBe(true);
-      expect(cloned42.visible).toBe(true);
-      expect(clonedPoly1.visible).toBe(false);
+      for (const part of [cloned41, cloned42, clonedPoly1]) {
+        expect(part.visible).toBe(true);
+        expect(part.position.length()).toBe(0);
+        expect(part.rotation.x + part.rotation.y + part.rotation.z).toBe(0);
+      }
 
-      // Verify normalization scales models to normalized hand dimension (and mirrors robotic hand X for anatomical right hand)
+      // Verify normalization scales models to normalized hand dimension, neither of them mirrored
       expect(act.humanHandModel.scale.x).toBeCloseTo(1.25 / 25, 2);
-      expect(Math.abs(act.roboticHandModel.scale.x)).toBeCloseTo(1.25 / 0.15, 2);
-      expect(act.roboticHandModel.scale.x).toBeLessThan(0);
+      expect(act.roboticHandModel.scale.x).toBeCloseTo(1.25 / 0.15, 2);
+
+      act.dispose();
+    });
+  });
+
+  describe('PillChoiceAct: First-Person Framing', () => {
+    // The camera as it rests on the pill choice, with both hands mounted.
+    function stage(aspect = 16 / 9) {
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(45, aspect, 0.1, 100);
+      const act = new PillChoiceAct({ scene, camera });
+      const { eye, target } = pillStageView(act.roomPosition);
+      camera.position.copy(eye);
+      camera.lookAt(target);
+      const hand = () => new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)));
+      act.setHumanHandModel(hand());
+      act.setRoboticHandModel(hand());
+      return { scene, camera, act };
+    }
+
+    function frame({ scene, camera, act }, aspect) {
+      camera.aspect = aspect;
+      camera.updateProjectionMatrix();
+      act.update({ progress: 0.38, delta: 0, speedFactor: 0 });
+      scene.updateMatrixWorld(true);
+      camera.updateMatrixWorld(true);
+    }
+
+    // Where one of the model's own axes points, as the viewer sees it (+x right, +y up, +z towards the eye).
+    function seen(handModel, axis, camera) {
+      let mesh;
+      handModel.traverse(child => { if (child.isMesh) mesh = child; });
+      return new THREE.Vector3(...axis)
+        .applyQuaternion(mesh.getWorldQuaternion(new THREE.Quaternion()))
+        .applyQuaternion(camera.quaternion.clone().invert());
+    }
+
+    it('raises both hands palm-in, fingers up and thumbs outwards', () => {
+      const view = stage();
+      frame(view, 16 / 9);
+      const { act, camera } = view;
+
+      // hand.glb is a left hand: fingers along +Z, thumb along +Y, palm facing -X.
+      expect(seen(act.humanHandModel, [0, 0, 1], camera).y).toBeGreaterThan(0.9);
+      expect(seen(act.humanHandModel, [-1, 0, 0], camera).z).toBeGreaterThan(0.85);
+      expect(seen(act.humanHandModel, [0, 1, 0], camera).x).toBeLessThan(-0.85);
+
+      // robotic_hand.glb is a right hand: fingers along +Y, thumb along +Z, palm facing -X.
+      expect(seen(act.roboticHandModel, [0, 1, 0], camera).y).toBeGreaterThan(0.9);
+      expect(seen(act.roboticHandModel, [-1, 0, 0], camera).z).toBeGreaterThan(0.85);
+      expect(seen(act.roboticHandModel, [0, 0, 1], camera).x).toBeGreaterThan(0.85);
+
+      act.dispose();
+    });
+
+    it('keeps both pills on screen and above the bottom navigation on any viewport shape', () => {
+      const view = stage();
+      const { act, camera } = view;
+
+      // Phones, tablet, desktop, phone on its side, ultra-wide: the same act reframes for each.
+      for (const aspect of [360 / 640, 390 / 844, 768 / 1024, 1440 / 900, 844 / 390, 21 / 9]) {
+        frame(view, aspect);
+        const [blue, red] = [act.bluePill, act.redPill]
+          .map(pill => pill.mesh.getWorldPosition(new THREE.Vector3()).project(camera));
+
+        expect(blue.x).toBeGreaterThan(-0.9);
+        expect(blue.x).toBeLessThan(0);
+        expect(red.x).toBeGreaterThan(0);
+        expect(red.x).toBeLessThan(0.9);
+        for (const pill of [blue, red]) {
+          expect(pill.y).toBeGreaterThan(-0.75);
+          expect(pill.y).toBeLessThan(0);
+        }
+      }
+
+      act.dispose();
+    });
+
+    it('gives a fingertip a 44px target around each small capsule, upright and sideways', () => {
+      const view = stage();
+      const { act, camera } = view;
+
+      for (const [width, height] of [[360, 640], [390, 844], [844, 390]]) {
+        frame(view, width / height);
+        for (const [pill, name] of [[act.bluePill, 'blue'], [act.redPill, 'red']]) {
+          const centre = pill.mesh.getWorldPosition(new THREE.Vector3()).project(camera);
+          // 21px either side of the capsule still selects it.
+          for (const [dx, dy] of [[21, 0], [-21, 0], [0, 21], [0, -21]]) {
+            act.handlePointerMove({ x: centre.x + (dx * 2) / width, y: centre.y + (dy * 2) / height });
+            expect(act.hoveredPill).toBe(name);
+          }
+        }
+      }
 
       act.dispose();
     });

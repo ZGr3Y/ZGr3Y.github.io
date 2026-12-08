@@ -20,6 +20,8 @@ const SCREEN_POP_SCALE = 0.018;
 
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']);
 
+const TILT_GAIN = 2;
+
 /**
  * Blue Branch (Arsenal / Surveillance Room) Act Coordinator.
  * Stages the `surveillance_room.glb` 3D environment on the Blue door branch,
@@ -192,11 +194,12 @@ export class HarnessAct {
 
     window.addEventListener(
       'pointerleave',
-      () => {
+      event => {
         if (!this.active) return;
         this._hoverSource = 'none';
         this.pointer.set(0, 0);
-        this._parallaxTarget.set(0, 0);
+        // A lifted finger leaves the room where the phone's tilt put it
+        if (event.pointerType !== 'touch') this._parallaxTarget.set(0, 0);
         this._setCanvasCursor('');
         if (this.pinnedScreenIndex < 0) {
           this.setHoveredScreen(-1);
@@ -493,6 +496,11 @@ export class HarnessAct {
         this.root.position.z + targetZ + parWorldZ * 0.25
       ),
     };
+  }
+
+  /** Leans the room towards the phone's tilt, further than the mouse does: a small screen hides it. */
+  setViewOffset({ x, y }) {
+    if (this.active) this._parallaxTarget.set(x * TILT_GAIN, y * TILT_GAIN);
   }
 
   /**
