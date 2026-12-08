@@ -3,6 +3,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { STATIONS } from '../stations/stationsData.js';
 import { IdleManager } from './IdleManager.js';
+import { TiltInput } from './TiltInput.js';
 import { AssetLibrary } from './AssetLibrary.js';
 import { LoaderController } from './LoaderController.js';
 import { LoaderUI } from '../ui/Loader.js';
@@ -62,8 +63,11 @@ export class PortfolioApp {
     this.pillChoiceAct = null;
     this.experiencesAct = null;
     this.harnessAct = null;
-    this.pointer = { x: 0, y: 0 };
+    this.pointer = { x: 0, y: 0 }; // what is being touched or hovered
+    this.view = { x: 0, y: 0 }; // what the scenes lean towards: the mouse, or the phone's tilt
     this._hasPointer = false;
+    this.tiltInput = null;
+    this._tiltSteers = false;
     this.idleManager = null;
     this._animFrameId = null;
     this._isLoopRunning = false;
@@ -804,7 +808,7 @@ export class PortfolioApp {
     if (!this.bioHologram?.isVisible() || !this.camera || !this.gatewayAct) return;
     this.bioHologram.update({
       delta,
-      pointer: this.pointer,
+      pointer: this.view,
       camera: this.camera,
       source: this.gatewayAct.getTvScreenWorldPosition(),
       idle: this.idleManager?.getSpeedFactor() === 0
@@ -1227,7 +1231,7 @@ export class PortfolioApp {
     };
 
     this._onPointerMove = (e) => {
-      this._updatePointerFromClient(e.clientX, e.clientY);
+      this._updatePointerFromClient(e.clientX, e.clientY, { steersView: e.pointerType !== 'touch' });
       if (this.gatewayAct && this.pointer && this.camera && this.getActiveStation().id === 'gateway') {
         const prog = this.journeyState ? this.journeyState.getProgress() : 0;
         const isLoaderDone = !this.loaderController || this.loaderController.isCompleted();
@@ -1330,7 +1334,7 @@ export class PortfolioApp {
           this._touchStartCanScrollDown = false;
           this._touchStartCanScrollUp = false;
         }
-        this._updatePointerFromClient(e.touches[0].clientX, e.touches[0].clientY);
+        this._updatePointerFromClient(e.touches[0].clientX, e.touches[0].clientY, { steersView: false });
       } else {
         this._touchStartX = null;
         this._touchStartY = null;
@@ -1343,7 +1347,7 @@ export class PortfolioApp {
       if (this._isNavigationBlocked()) return;
       if (e.touches && e.touches.length > 0) {
         const touch = e.touches[0];
-        this._updatePointerFromClient(touch.clientX, touch.clientY);
+        this._updatePointerFromClient(touch.clientX, touch.clientY, { steersView: false });
       }
     };
 
@@ -1410,7 +1414,7 @@ export class PortfolioApp {
     this._onPointerDown = (e) => {
       if (typeof window === 'undefined') return;
       if (e && typeof e.clientX === 'number' && typeof e.clientY === 'number') {
-        this._updatePointerFromClient(e.clientX, e.clientY);
+        this._updatePointerFromClient(e.clientX, e.clientY, { steersView: e.pointerType !== 'touch' });
       } else {
         if (this.idleManager) {
           this.idleManager.recordActivity();
@@ -1473,6 +1477,17 @@ export class PortfolioApp {
       window.addEventListener('touchmove', this._onTouchMove, { passive: true });
       window.addEventListener('touchend', this._onTouchEnd);
       window.addEventListener('touchcancel', this._onTouchCancel);
+
+      // On a phone the finger does not steer the view: holding and turning the phone does
+      this.tiltInput = new TiltInput({
+        onTilt: (view) => {
+          this.view = view;
+          this._tiltSteers = true;
+          this.idleManager?.recordActivity();
+          this._resumeLoop();
+        }
+      });
+      this.tiltInput.start();
     }
 
     // Start render animation loop
@@ -1539,7 +1554,7 @@ export class PortfolioApp {
       if (this.gatewayAct && isGatewayStation && !this._isCameraTransitioning && !activeBranchMode) {
         this.gatewayAct.update({
           progress: currentProgress,
-          pointer: this.pointer || { x: 0, y: 0 },
+          pointer: this.view,
           delta,
           speedFactor,
           branch: this.pillChoiceAct?.selectedBranch,
@@ -1571,6 +1586,7 @@ export class PortfolioApp {
       if (this.harnessAct) {
         const blueSettled = blueActive && !this._cameraFlight;
         this.harnessAct.setActive(blueSettled);
+        if (this._tiltSteers) this.harnessAct.setViewOffset(this.view);
         if (this._cameraFlight) {
           const flightProgress = this._cameraFlight.elapsed / Math.max(0.001, this._cameraFlight.duration);
           if ((blueActive && flightProgress > 0.35) || this._cameraFlight.leavingBlue) {
@@ -1595,7 +1611,7 @@ export class PortfolioApp {
         this.journeyScene.update(
           delta,
           speedFactor,
-          this.pointer,
+          this.view,
           this.journeyState ? this.journeyState.getProgress() : 0
         );
       }
@@ -1841,9 +1857,11 @@ export class PortfolioApp {
    * Normalizes viewport client coordinates [-1.0 to 1.0], updates topology pointer if present, records activity, and wakes loop
    * @param {number} clientX
    * @param {number} clientY
+   * @param {Object} [options]
+   * @param {boolean} [options.steersView=true] - False for a finger, which touches but does not steer
    * @private
    */
-  _updatePointerFromClient(clientX, clientY) {
+  _updatePointerFromClient(clientX, clientY, { steersView = true } = {}) {
     if (typeof window === 'undefined') return;
     const width = window.innerWidth || 800;
     const height = window.innerHeight || 600;
@@ -1851,6 +1869,7 @@ export class PortfolioApp {
     const normY = -(clientY / height) * 2 + 1;
     this.pointer = { x: normX, y: normY };
     this._hasPointer = true;
+    if (steersView) this.view = this.pointer;
 
     if (this.topology && typeof this.topology.setPointer === 'function') {
       this.topology.setPointer(normX, normY);
@@ -2160,6 +2179,8 @@ export class PortfolioApp {
       window.removeEventListener('touchend', this._onTouchEnd);
       window.removeEventListener('touchcancel', this._onTouchCancel);
     }
+    this.tiltInput?.stop();
+    this.tiltInput = null;
 
     if (this.placeholderMesh) {
       if (this.placeholderMesh.geometry) this.placeholderMesh.geometry.dispose();

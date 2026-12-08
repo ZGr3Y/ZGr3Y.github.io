@@ -192,11 +192,12 @@ export class HarnessAct {
 
     window.addEventListener(
       'pointerleave',
-      () => {
+      event => {
         if (!this.active) return;
         this._hoverSource = 'none';
         this.pointer.set(0, 0);
-        this._parallaxTarget.set(0, 0);
+        // A lifted finger leaves the room where the phone's tilt put it
+        if (event.pointerType !== 'touch') this._parallaxTarget.set(0, 0);
         this._setCanvasCursor('');
         if (this.pinnedScreenIndex < 0) {
           this.setHoveredScreen(-1);
@@ -493,6 +494,13 @@ export class HarnessAct {
         this.root.position.z + targetZ + parWorldZ * 0.25
       ),
     };
+  }
+
+  /** Leans the room towards the phone's tilt, twice as far as the mouse does: a small screen hides it. */
+  setViewOffset({ x, y }) {
+    if (!this.active || (this._parallaxTarget.x === 2 * x && this._parallaxTarget.y === 2 * y)) return;
+    this._parallaxTarget.set(2 * x, 2 * y);
+    this.wake();
   }
 
   /**

@@ -620,7 +620,9 @@ export class GatewayAct {
 
     // Compute pointer parallax target
     if (pointer && typeof pointer.x === 'number' && typeof pointer.y === 'number') {
-      this.targetParallax.set(pointer.x * 0.45, pointer.y * 0.25);
+      // Near the hands an upright screen leaves little room: lean less, so both pills stay in frame
+      const reach = 1 - dimT * (1 - Math.min(1, this.camera.aspect || 1));
+      this.targetParallax.set(pointer.x * 0.45 * reach, pointer.y * 0.25 * reach);
     } else {
       this.targetParallax.set(0, 0);
     }
