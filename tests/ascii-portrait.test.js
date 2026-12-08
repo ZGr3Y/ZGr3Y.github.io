@@ -266,7 +266,6 @@ describe('ASCII portrait: lifecycle (Issue #47)', () => {
     expect(portrait.isResting()).toBe(true);
 
     portrait.open();
-    expect(portrait.isResting()).toBe(false); // still downloading
     await portrait.load();
     expect(portrait.isResting()).toBe(false); // greeting
 
@@ -281,6 +280,29 @@ describe('ASCII portrait: lifecycle (Issue #47)', () => {
 
     portrait.close();
     expect(portrait.isResting()).toBe(true);
+  });
+
+  it('lets the scene loop sleep while the sprites download, then asks to be woken', async () => {
+    const onReady = vi.fn();
+    const portrait = new AsciiPortrait({ canvas, manifestUrl: 'http://site.test/portrait/manifest.json', onReady });
+
+    portrait.open();
+    // Nothing to animate yet: a slow or stalled request must not keep the scene rendering.
+    expect(portrait.isResting()).toBe(true);
+    expect(onReady).not.toHaveBeenCalled();
+
+    await portrait.load();
+    expect(onReady).toHaveBeenCalledTimes(1);
+    expect(portrait.isResting()).toBe(false);
+  });
+
+  it('does not wake the scene loop for sprites that arrive while it is closed', async () => {
+    const onReady = vi.fn();
+    const portrait = new AsciiPortrait({ canvas, manifestUrl: 'http://site.test/portrait/manifest.json', onReady });
+
+    await portrait.load();
+
+    expect(onReady).not.toHaveBeenCalled();
   });
 
   it('never measures the picture during normal frames', async () => {

@@ -226,9 +226,11 @@ async function readPixels(url) {
  * Driven by the existing scene loop; it owns no animation frame and no pointer listener.
  */
 export class AsciiPortrait {
-  constructor({ canvas = null, manifestUrl = './portrait/manifest.json' } = {}) {
+  /** `onReady` is called when the sprites arrive on an open card, to wake a sleeping scene loop. */
+  constructor({ canvas = null, manifestUrl = './portrait/manifest.json', onReady = null } = {}) {
     this.canvas = canvas;
     this.manifestUrl = manifestUrl;
+    this.onReady = onReady;
     this.isOpen = false;
     this.motion = { x: 0, y: 0 };
     this._context = canvas?.getContext?.('2d') ?? null;
@@ -281,6 +283,7 @@ export class AsciiPortrait {
       colourLayer,
     };
     this._draw();
+    if (this.isOpen) this.onReady?.();
   }
 
   open() {
@@ -332,9 +335,8 @@ export class AsciiPortrait {
   }
 
   isResting() {
-    if (this._disposed || !this.isOpen) return true;
-    // Still fetching: stay awake, so the greeting starts as soon as the sprites arrive.
-    if (!this._sprites) return !this._loading;
+    // While the sprites download there is nothing to animate; `onReady` wakes the loop afterwards.
+    if (this._disposed || !this.isOpen || !this._sprites) return true;
     // The greeting and the glitch run on their own: the loop must not sleep through them.
     return this._isGazing() && this._settled;
   }

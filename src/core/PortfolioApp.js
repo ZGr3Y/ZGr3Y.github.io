@@ -126,7 +126,10 @@ export class PortfolioApp {
           (this.stationContainer && this.stationContainer.querySelector('.station-card.gateway-card')) ||
           document.querySelector('.station-card.gateway-card');
         this.bioHologram = new BioHologram({ card: gatewayCard, beam: this.hologramBeamSvg });
-        this.asciiPortrait = new AsciiPortrait({ canvas: gatewayCard?.querySelector('.holo-portrait-canvas') });
+        this.asciiPortrait = new AsciiPortrait({
+          canvas: gatewayCard?.querySelector('.holo-portrait-canvas'),
+          onReady: () => this._resumeLoop()
+        });
         if (gatewayCard && !this.isBioHologramOpen) {
           gatewayCard.setAttribute('inert', '');
           gatewayCard.setAttribute('aria-hidden', 'true');
