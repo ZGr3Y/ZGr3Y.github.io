@@ -14,6 +14,7 @@ import { JourneyHud } from '../ui/JourneyHud.js';
 import { CreditsDialog } from '../ui/CreditsDialog.js';
 import { BioHologram } from '../ui/BioHologram.js';
 import { AsciiPortrait } from '../ui/AsciiPortrait.js';
+import { WebglNotice } from '../ui/WebglNotice.js';
 import { GatewayAct } from '../acts/GatewayAct.js';
 import { PillChoiceAct } from '../acts/PillChoiceAct.js';
 import { ExperiencesAct } from '../acts/ExperiencesAct.js';
@@ -70,6 +71,7 @@ export class PortfolioApp {
     this._hasPointer = false;
     this.tiltInput = null;
     this._tiltSteers = false;
+    this.webglNotice = null;
     this._tiltWokeAt = { x: 0, y: 0 };
     this.idleManager = null;
     this._animFrameId = null;
@@ -153,6 +155,11 @@ export class PortfolioApp {
 
     if (this.canvas) {
       this._initThree();
+      if (!this.renderer && this.container && typeof document !== 'undefined') {
+        const contacts = this.stations.find((station) => station.id === 'transmission');
+        this.webglNotice = new WebglNotice({ channels: contacts?.channels });
+        this.webglNotice.mount(this.container);
+      }
     }
   }
 
@@ -2200,6 +2207,8 @@ export class PortfolioApp {
     }
     this.tiltInput?.dispose();
     this.tiltInput = null;
+    this.webglNotice?.dispose();
+    this.webglNotice = null;
 
     if (this.placeholderMesh) {
       if (this.placeholderMesh.geometry) this.placeholderMesh.geometry.dispose();
