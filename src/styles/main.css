@@ -310,7 +310,7 @@ html, body {
   height: 32px;
   background: linear-gradient(transparent, rgba(180, 245, 255, 0.06), transparent);
   pointer-events: none;
-  animation: holo-scan-drift 8s linear infinite;
+  animation: holo-scan-drift 9.8s linear infinite;
   animation-play-state: paused;
 }
 
@@ -320,7 +320,7 @@ html, body {
 
 @keyframes holo-scan-drift {
   from { transform: translateY(-32px); }
-  to { transform: translateY(450px); }
+  to { transform: translateY(560px); }
 }
 
 .gateway-card .holo-corner { display: none; }
@@ -355,7 +355,7 @@ html, body {
 .station-card.gateway-card .hero-role {
   flex-wrap: wrap;
   gap: 5px 8px;
-  font-size: 0.72rem;
+  font-size: 0.76rem;
 }
 
 .station-card.gateway-card .hero-title,
@@ -365,7 +365,7 @@ html, body {
 }
 
 .station-card.gateway-card .hero-bio {
-  font-size: 0.82rem;
+  font-size: 0.9rem;
   line-height: 1.7;
   color: #cce9f0;
   text-shadow: none;
@@ -382,7 +382,7 @@ html, body {
   color: #c9f4fc;
   box-shadow: none;
   backdrop-filter: none;
-  font-size: 0.74rem;
+  font-size: 0.8rem;
   font-weight: 500;
   transition: background-color 180ms ease, border-color 180ms ease;
 }
@@ -425,12 +425,83 @@ html, body {
   opacity: 0;
 }
 
+/* Portrait and bio. The portrait stays unpositioned so both scanline layers project over it.
+   On phones the two stack and scroll together inside .holo-body, so the frame and close button
+   stay put; the padding keeps glows and focus rings unclipped. */
+.holo-body {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  min-height: 0;
+  margin: -4px -6px;
+  padding: 4px 6px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+.holo-portrait {
+  flex-shrink: 0;
+  align-self: center;
+  width: min(270px, 72vw, 34dvh);
+  aspect-ratio: 1;
+}
+
+.holo-portrait-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.holo-content {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: inherit;
+  min-width: 0;
+}
+
+@media (min-width: 769px) {
+  .station-card.gateway-card {
+    /* Picture and text grow with the height of the screen; the text is sized in em from here. */
+    /* The width limit leaves room for the text on tall, narrow windows such as an upright tablet. */
+    --portrait-size: min(42vw, clamp(120px, calc(100dvh - 252px), max(340px, min(42dvh, 460px))));
+    font-size: clamp(1rem, 1.7dvh, 1.15rem);
+    display: grid;
+    grid-template-columns: var(--portrait-size) minmax(min(100%, 260px), 1fr);
+    column-gap: 2em;
+    align-items: center;
+    width: min(calc(var(--portrait-size) + 27em + 90px), calc(100vw - 32px));
+    max-width: none;
+    padding: 24px 30px;
+  }
+  .station-card.gateway-card .station-badge { font-size: 0.68em; }
+  .station-card.gateway-card .hero-name { font-size: 2em; }
+  .station-card.gateway-card .hero-role { font-size: 0.86em; }
+  .station-card.gateway-card .hero-bio { font-size: 0.98em; }
+  .station-card.gateway-card .btn { font-size: 0.88em; }
+  .holo-body { display: contents; }
+  .holo-portrait { width: var(--portrait-size); }
+  /* On short screens only the bio scrolls. */
+  .holo-content {
+    -webkit-overflow-scrolling: touch;
+    max-height: calc(100dvh - 242px);
+    margin: -4px -6px;
+    padding: 4px 6px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(167, 238, 255, 0.35) transparent;
+  }
+}
+
 @media (max-width: 768px) {
   .station-card.gateway-card {
     padding: 20px;
     gap: 12px;
   }
   .station-card.gateway-card .hero-name { font-size: 1.5rem; }
+  /* Content scrolls beneath the close button. */
+  .gateway-card .card-close-btn { background: rgba(6, 28, 40, 0.85); }
 }
 
 .station-card[hidden],

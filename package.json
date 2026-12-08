@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "optimize:models": "node scripts/optimize-models.mjs",
+    "portrait:build": "node scripts/build-ascii-portrait.mjs",
     "test": "vitest run",
     "test:watch": "vitest"
   },

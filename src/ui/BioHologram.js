@@ -9,8 +9,8 @@ export class BioHologram {
     this.reveal = 0;
     this.motion = new Vector2();
     this.source = new Vector3();
-    this.width = 460;
-    this.height = 320;
+    this.width = 900;
+    this.height = 420;
     this._disposed = false;
     this._volume = beam?.querySelector('.beam-volume');
     this._core = beam?.querySelector('.beam-core');

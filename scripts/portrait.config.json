@@ -1,0 +1,21 @@
+{
+  "source": "scripts/assets/portrait/take.mp4",
+  "crop": { "x": 214, "y": 56, "size": 384 },
+  "cols": 80,
+  "cellAspect": 0.6,
+  "fps": 24,
+  "intro": {
+    "segments": [[0.7, 2.6]],
+    "sheetColumns": 12
+  },
+  "gaze": {
+    "gridCols": 15,
+    "gridRows": 9,
+    "yawRange": 26,
+    "pitchRange": 18,
+    "gazeWindow": [9, 44.5],
+    "neutralWindow": [8.3, 8.6],
+    "maxBlink": 0.55,
+    "maxCellsOff": 1.75
+  }
+}

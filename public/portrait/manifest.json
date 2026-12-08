@@ -1,0 +1,18 @@
+{
+  "cols": 80,
+  "rows": 48,
+  "cellAspect": 0.6,
+  "intro": {
+    "sheet": "intro.webp",
+    "frames": 46,
+    "fps": 24,
+    "columns": 12
+  },
+  "gaze": {
+    "sheet": "gaze.webp",
+    "gridCols": 15,
+    "gridRows": 9,
+    "yawRange": 26,
+    "pitchRange": 18
+  }
+}

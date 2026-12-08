@@ -923,6 +923,36 @@ describe('Ticket 05: Act Gateway (Matrix White Room Zoom-Through & Bio)', () => 
       app.destroy();
     });
 
+    it('opens, closes and tears down the ASCII portrait together with the hologram', () => {
+      const container = document.createElement('div');
+      container.innerHTML = '<div class="station-container"></div>';
+      document.body.appendChild(container);
+      const app = new PortfolioApp({ container, canvas: document.createElement('canvas'), enableLoader: true });
+      const portrait = app.asciiPortrait;
+
+      app.openBioHologram();
+      expect(portrait.isOpen).toBe(true);
+      app.closeBioHologram();
+      expect(portrait.isOpen).toBe(false);
+
+      app.destroy();
+      expect(app.asciiPortrait).toBeNull();
+      expect(portrait.canvas).toBeNull();
+    });
+
+    it('restarts the scene loop when the portrait sprites arrive', () => {
+      const container = document.createElement('div');
+      container.innerHTML = '<div class="station-container"></div>';
+      document.body.appendChild(container);
+      const app = new PortfolioApp({ container, canvas: document.createElement('canvas'), enableLoader: true });
+      const wake = vi.spyOn(app, '_resumeLoop');
+
+      app.asciiPortrait.onReady();
+
+      expect(wake).toHaveBeenCalled();
+      app.destroy();
+    });
+
     it('does not remeasure the animated card on steady rendering frames', async () => {
       const container = document.createElement('div');
       container.innerHTML = '<div class="station-container"></div>';
