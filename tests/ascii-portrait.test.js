@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AsciiPortrait, gazeCellFor, gazeTargetFor, glyphFor, isPhone, timelineAt, tint } from '../src/ui/AsciiPortrait.js';
 
 describe('ASCII portrait: greeting, glitch, gaze (Issue #47)', () => {
@@ -127,5 +127,217 @@ describe('ASCII portrait: canvas size (Issue #47)', () => {
     new AsciiPortrait({ canvas }).open();
 
     expect([canvas.width, canvas.height]).toEqual([300, 300]);
+  });
+});
+
+/**
+ * A tiny stand-in portrait, so the lifecycle can be watched through what lands on the canvas.
+ * Every picture lights one column only: 0-2 are the greeting frames, 3-11 the 3×3 gaze grid.
+ */
+const TINY = {
+  cols: 12,
+  rows: 2,
+  cellAspect: 0.6,
+  intro: { sheet: 'intro.webp', frames: 3, fps: 10, columns: 3 },
+  gaze: { sheet: 'gaze.webp', gridCols: 3, gridRows: 3 },
+};
+
+function sheetOf(pictures, perRow, firstLitColumn) {
+  const width = perRow * TINY.cols;
+  const height = Math.ceil(pictures / perRow) * TINY.rows;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let picture = 0; picture < pictures; picture += 1) {
+    for (let row = 0; row < TINY.rows; row += 1) {
+      const x = (picture % perRow) * TINY.cols + firstLitColumn + picture;
+      const y = Math.floor(picture / perRow) * TINY.rows + row;
+      data.set([200, 200, 200, 255], (y * width + x) * 4);
+    }
+  }
+  return { width, height, data };
+}
+
+describe('ASCII portrait: lifecycle (Issue #47)', () => {
+  const sheets = { 'intro.webp': sheetOf(3, 3, 0), 'gaze.webp': sheetOf(9, 3, 3) };
+  let canvas;
+  let observer;
+  let drawings;
+
+  /** The picture now on the canvas, named after its lit column. */
+  const onShow = () => {
+    const [even, odd] = drawings.at(-1);
+    const column = [...even].findIndex((character, i) => character !== ' ' || odd[i] !== ' ');
+    return column < TINY.intro.frames ? `greeting ${column}` : `gaze ${column - TINY.intro.frames}`;
+  };
+
+  /** Runs the scene loop for a while, one frame at a time. */
+  const run = (portrait, seconds, pointer = null) => {
+    for (let i = 0; i < Math.round(seconds / 0.05); i += 1) portrait.update({ delta: 0.05, pointer });
+  };
+
+  const openPortrait = async () => {
+    const portrait = new AsciiPortrait({ canvas, manifestUrl: 'http://site.test/portrait/manifest.json' });
+    portrait.open();
+    await portrait.load();
+    return portrait;
+  };
+
+  beforeEach(() => {
+    drawings = [];
+    // Every drawing clears the canvas first, then writes its lines.
+    const screen = {
+      setTransform: () => {},
+      clearRect: () => drawings.push([]),
+      fillText: (line) => drawings.at(-1).push(line),
+      measureText: (text) => ({ width: text.length }),
+      drawImage: () => {},
+    };
+    canvas = {
+      width: 300,
+      height: 150,
+      clientWidth: 120,
+      getContext: () => screen,
+      getBoundingClientRect: vi.fn(() => ({ left: 100, top: 100, width: 120, height: 120 })),
+    };
+    observer = { observe: vi.fn(), disconnect: vi.fn() };
+    let decoded = null;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
+      drawImage: (image) => { decoded = image; },
+      getImageData: () => decoded.pixels,
+      putImageData: () => {},
+    }));
+    vi.stubGlobal('ResizeObserver', class { constructor() { return observer; } });
+    vi.stubGlobal('ImageData', class {
+      constructor(width, height) {
+        this.data = new Uint8ClampedArray(width * height * 4);
+      }
+    });
+    vi.stubGlobal('Image', class {
+      async decode() {
+        this.pixels = sheets[this.src.split('/').pop()];
+        this.naturalWidth = this.pixels.width;
+        this.naturalHeight = this.pixels.height;
+      }
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => TINY })));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('greets, then looks ahead', async () => {
+    const portrait = await openPortrait();
+    expect(onShow()).toBe('greeting 0');
+
+    run(portrait, 0.25);
+    expect(onShow()).toBe('greeting 2');
+
+    run(portrait, 0.5);
+    expect(onShow()).toBe('gaze 4');
+  });
+
+  it('starts over with the greeting every time it is opened', async () => {
+    const portrait = await openPortrait();
+    run(portrait, 3, { x: 1, y: 1 });
+    expect(onShow()).not.toBe('gaze 4');
+
+    portrait.close();
+    portrait.open();
+
+    expect(onShow()).toBe('greeting 0');
+    run(portrait, 0.75);
+    expect(onShow()).toBe('gaze 4');
+  });
+
+  it('draws nothing more once closed', async () => {
+    const portrait = await openPortrait();
+    portrait.close();
+    const before = drawings.length;
+
+    run(portrait, 3, { x: 1, y: 1 });
+    portrait.resize();
+
+    expect(drawings).toHaveLength(before);
+  });
+
+  it('keeps the scene loop awake until the greeting is over and the face has settled', async () => {
+    const portrait = new AsciiPortrait({ canvas, manifestUrl: 'http://site.test/portrait/manifest.json' });
+    expect(portrait.isResting()).toBe(true);
+
+    portrait.open();
+    expect(portrait.isResting()).toBe(false); // still downloading
+    await portrait.load();
+    expect(portrait.isResting()).toBe(false); // greeting
+
+    run(portrait, 0.35);
+    expect(portrait.isResting()).toBe(false); // glitch
+
+    run(portrait, 3);
+    expect(portrait.isResting()).toBe(true);
+
+    portrait.update({ delta: 0.016, pointer: { x: 1, y: 1 } });
+    expect(portrait.isResting()).toBe(false); // turning towards the cursor
+
+    portrait.close();
+    expect(portrait.isResting()).toBe(true);
+  });
+
+  it('never measures the picture during normal frames', async () => {
+    const portrait = await openPortrait();
+    const measured = canvas.getBoundingClientRect.mock.calls.length;
+
+    run(portrait, 3, { x: 1, y: 1 });
+
+    expect(canvas.getBoundingClientRect).toHaveBeenCalledTimes(measured);
+  });
+
+  it('tries again at the next opening when the download fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fetch.mockResolvedValueOnce({ ok: false, status: 503 });
+    const portrait = await openPortrait();
+    expect(drawings).toHaveLength(0);
+    expect(portrait.isResting()).toBe(true);
+
+    portrait.close();
+    portrait.open();
+    await portrait.load();
+
+    expect(onShow()).toBe('greeting 0');
+  });
+
+  it('dispose() disconnects the observer, empties the canvas and stops for good', async () => {
+    const portrait = await openPortrait();
+    portrait.dispose();
+    const before = drawings.length;
+
+    portrait.open();
+    run(portrait, 1);
+
+    expect(observer.disconnect).toHaveBeenCalled();
+    expect([canvas.width, canvas.height]).toEqual([0, 0]);
+    expect(portrait.canvas).toBeNull();
+    expect(portrait.isResting()).toBe(true);
+    expect(drawings).toHaveLength(before);
+  });
+
+  it('draws nothing if it is closed before the sprites arrive', async () => {
+    const portrait = new AsciiPortrait({ canvas, manifestUrl: 'http://site.test/portrait/manifest.json' });
+    portrait.open();
+    const download = portrait.load();
+    portrait.close();
+    await download;
+
+    expect(drawings).toHaveLength(0);
+  });
+
+  it('draws nothing if it is disposed while the sprites are still downloading', async () => {
+    const portrait = new AsciiPortrait({ canvas, manifestUrl: 'http://site.test/portrait/manifest.json' });
+    portrait.open();
+    const download = portrait.load();
+    portrait.dispose();
+    await download;
+
+    expect(drawings).toHaveLength(0);
   });
 });

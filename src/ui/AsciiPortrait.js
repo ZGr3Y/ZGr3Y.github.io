@@ -221,8 +221,8 @@ async function readPixels(url) {
 }
 
 /**
- * The portrait of the Bio Hologram: one character per sprite pixel. It greets, comes closer and
- * then turns towards the cursor.
+ * The portrait of the Bio Hologram: one character per sprite pixel. It greets, then turns towards
+ * the cursor.
  * Driven by the existing scene loop; it owns no animation frame and no pointer listener.
  */
 export class AsciiPortrait {
