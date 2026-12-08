@@ -57,8 +57,6 @@ export function timelineAt(elapsed, { frames, fps }) {
 
 /** The longest short side a phone has; tablets start above it. */
 const PHONE_MAX_SIDE = 600;
-/** On a phone there is no cursor to follow: the portrait looks down, towards the bio. */
-const PHONE_GAZE = { x: 0, y: -1 / 3 };
 /** The cursor turns the head fully once it is this share of half the window past the picture… */
 const REACH = 0.45;
 /** …or this share of the way to the window edge, when the edge is nearer than that. */
@@ -74,8 +72,8 @@ export function isPhone({ width, height, coarse }) {
  * `portrait` is the picture's centre and size in CSS pixels.
  */
 export function gazeTargetFor({ pointer, portrait, viewport, phone = false }) {
-  if (phone) return { ...PHONE_GAZE };
-  if (!pointer || !portrait) return { x: 0, y: 0 };
+  // A phone has no cursor to follow: the portrait just looks at the visitor.
+  if (phone || !pointer || !portrait) return { x: 0, y: 0 };
   const radius = portrait.size / 2;
   // `before` and `after` are the distances from the picture's centre to the two window edges.
   const axis = (offset, before, after) => {

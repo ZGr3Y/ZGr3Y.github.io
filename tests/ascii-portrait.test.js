@@ -64,7 +64,7 @@ describe('ASCII portrait: where to look (Issue #47)', () => {
     expect(gazeTargetFor({ pointer: null, portrait, viewport })).toEqual({ x: 0, y: 0 });
   });
 
-  it('always looks down on a phone, wherever the finger is', () => {
+  it('always looks straight ahead on a phone, wherever the finger is', () => {
     const target = gazeTargetFor({
       pointer: { x: 1, y: 1 },
       portrait: { x: 195, y: 200, size: 200 },
@@ -72,8 +72,7 @@ describe('ASCII portrait: where to look (Issue #47)', () => {
       phone: true,
     });
 
-    expect(target.x).toBe(0);
-    expect(target.y).toBeLessThan(0);
+    expect(target).toEqual({ x: 0, y: 0 });
   });
 
   it('counts a phone held either way, but not a tablet or a narrow desktop window', () => {
