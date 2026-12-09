@@ -13,6 +13,7 @@ import { ScrollEngine } from './ScrollEngine.js';
 import { JourneyHud } from '../ui/JourneyHud.js';
 import { CreditsDialog } from '../ui/CreditsDialog.js';
 import { BioHologram } from '../ui/BioHologram.js';
+import { HologramIgnition } from '../ui/hologramIgnition.js';
 import { AsciiPortrait } from '../ui/AsciiPortrait.js';
 import { WebglNotice } from '../ui/WebglNotice.js';
 import { GatewayAct } from '../acts/GatewayAct.js';
@@ -94,6 +95,8 @@ export class PortfolioApp {
 
     // Holographic Bio Pop-up state projected from CRT TV
     this.isBioHologramOpen = false;
+    // One clock for the whole hologram light: the 3D room and the beam both read it, and this loop advances it.
+    this.hologramLight = new HologramIgnition();
     this.hologramBeamSvg = null;
     this.bioHologram = null;
     this.asciiPortrait = null;
@@ -134,7 +137,7 @@ export class PortfolioApp {
         const gatewayCard = (this.container && this.container.querySelector('.station-card.gateway-card')) ||
           (this.stationContainer && this.stationContainer.querySelector('.station-card.gateway-card')) ||
           document.querySelector('.station-card.gateway-card');
-        this.bioHologram = new BioHologram({ card: gatewayCard, beam: this.hologramBeamSvg });
+        this.bioHologram = new BioHologram({ card: gatewayCard, beam: this.hologramBeamSvg, hologramLight: this.hologramLight });
         this.asciiPortrait = new AsciiPortrait({
           canvas: gatewayCard?.querySelector('.holo-portrait-canvas'),
           onReady: () => this._resumeLoop()
@@ -985,7 +988,7 @@ export class PortfolioApp {
       this.canvas.setAttribute('aria-label', 'Interactive 3D scene. Enter opens the TV. At the pill choice, use Left or Right then Enter.');
       this.assetLibrary = new AssetLibrary();
       this.journeyScene = new JourneyScene({ scene: this.scene });
-      this.gatewayAct = new GatewayAct({ scene: this.scene, camera: this.camera });
+      this.gatewayAct = new GatewayAct({ scene: this.scene, camera: this.camera, hologramLight: this.hologramLight });
       this.pillChoiceAct = new PillChoiceAct({
         scene: this.scene,
         camera: this.camera,
@@ -1532,6 +1535,8 @@ export class PortfolioApp {
       const frameDelta = Math.max(0, (currentTime - this._lastFrameTime) / 1000);
       const delta = Math.min(frameDelta, .1);
       this._lastFrameTime = currentTime;
+
+      this.hologramLight.advance(delta);
 
       const activeStation = this.getActiveStation();
       const isGatewayStation = activeStation.id === 'gateway';

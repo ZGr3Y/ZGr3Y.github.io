@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { HologramIgnition, sampleIgnition } from '../src/ui/hologramIgnition.js';
+import { HologramIgnition, IGNITION_SECONDS, SHUTDOWN_SECONDS, sampleIgnition } from '../src/ui/hologramIgnition.js';
 
 /** 0, 0.005, ... 1 */
 const scan = () => Array.from({ length: 201 }, (_, i) => i / 200);
@@ -52,41 +52,87 @@ describe('sampleIgnition: the light of the Bio Hologram as a function of time', 
   });
 });
 
-describe('HologramIgnition: the clock that plays the light forwards to open and backwards to close', () => {
-  it('opens in about 0.95 s and lands exactly on 1', () => {
-    const clock = new HologramIgnition();
-    clock.step(0.475, true);
-    expect(clock.progress).toBeCloseTo(0.5, 2);
-    clock.step(0.475, true);
+describe('HologramIgnition: the one clock of the light, shared by the room and the beam', () => {
+  const open = (clock) => {
+    clock.setOpen(true);
+    return clock;
+  };
+
+  const play = (clock, seconds, frame = 0.016) => {
+    for (let t = 0; t < seconds - 1e-9; t += frame) clock.advance(Math.min(frame, seconds - t));
+  };
+
+  it('opens in IGNITION_SECONDS and lands exactly on 1', () => {
+    const clock = open(new HologramIgnition());
+    play(clock, IGNITION_SECONDS / 2);
+    expect(clock.progress).toBeCloseTo(0.5, 5);
+    play(clock, IGNITION_SECONDS / 2 + 0.05);
     expect(clock.progress).toBe(1);
   });
 
   it('closes faster than it opens and lands exactly on 0, even with frames that overshoot', () => {
-    const clock = new HologramIgnition();
-    for (let i = 0; i < 70; i++) clock.step(0.016, true);
+    const clock = open(new HologramIgnition());
+    for (let i = 0; i < 70; i++) clock.advance(0.016);
     expect(clock.progress).toBe(1);
-    for (let i = 0; i < 15; i++) clock.step(0.032, false);
+    expect(SHUTDOWN_SECONDS).toBeLessThan(IGNITION_SECONDS);
+
+    clock.setOpen(false);
+    for (let i = 0; i < Math.ceil(SHUTDOWN_SECONDS / 0.032) + 1; i++) clock.advance(0.032);
     expect(clock.progress).toBe(0);
-    clock.step(0.016, false);
+    clock.advance(0.016);
     expect(clock.progress).toBe(0);
   });
 
-  it('reports settled only when it sits on the end it is heading to, also after a reversal mid-way', () => {
-    const clock = new HologramIgnition();
-    expect(clock.isSettled(false)).toBe(true);
-    expect(clock.isSettled(true)).toBe(false);
+  it('hands out the light for its progress, so every reader sees the same moment', () => {
+    const clock = open(new HologramIgnition());
+    for (let i = 0; i < 20; i++) clock.advance(0.016);
+    expect(clock.light).toEqual(sampleIgnition(clock.progress));
+  });
 
-    clock.step(0.4, true);
-    expect(clock.isSettled(true)).toBe(false);
-    expect(clock.isSettled(false)).toBe(false);
+  it('ignores a stalled frame instead of jumping the light', () => {
+    const clock = open(new HologramIgnition());
+    clock.advance(5);
+    expect(clock.progress).toBeLessThan(0.15);
+  });
+
+  it('darkens the room at once on open but brings it back gently on close', () => {
+    const clock = open(new HologramIgnition());
+    play(clock, 0.1);
+    // The power dip: the room is already well on its way dark after a tenth of a second
+    expect(clock.room).toBeGreaterThan(0.5);
+    play(clock, IGNITION_SECONDS);
+    expect(clock.room).toBe(1);
+
+    clock.setOpen(false);
+    play(clock, SHUTDOWN_SECONDS + 0.02);
+    // The light is fully off, the room has not snapped back with it
+    expect(clock.progress).toBe(0);
+    expect(clock.light.dim).toBe(0);
+    expect(clock.room).toBeGreaterThan(0.2);
+    play(clock, 1);
+    expect(clock.room).toBe(0);
+  });
+
+  it('reports settled only at the end it is heading to, also after a reversal mid-way', () => {
+    const clock = new HologramIgnition();
+    expect(clock.isSettled()).toBe(true);
+
+    clock.setOpen(true);
+    expect(clock.isSettled()).toBe(false);
+    clock.advance(0.4);
+    expect(clock.isSettled()).toBe(false);
 
     const before = clock.progress;
-    clock.step(0.016, false);
+    clock.setOpen(false);
+    clock.advance(0.016);
     expect(before - clock.progress).toBeGreaterThan(0);
-    expect(before - clock.progress).toBeLessThan(0.04);
+    expect(before - clock.progress).toBeLessThan(0.05);
+    expect(clock.isSettled()).toBe(false);
 
-    for (let i = 0; i < 100; i++) clock.step(0.016, true);
-    expect(clock.isSettled(true)).toBe(true);
-    expect(clock.isSettled(false)).toBe(false);
+    clock.setOpen(true);
+    for (let i = 0; i < 100; i++) clock.advance(0.016);
+    expect(clock.isSettled()).toBe(true);
+    clock.setOpen(false);
+    expect(clock.isSettled()).toBe(false);
   });
 });

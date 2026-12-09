@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as THREE from 'three';
 import { GatewayAct } from '../src/acts/GatewayAct.js';
 import { BioHologram } from '../src/ui/BioHologram.js';
+import { HologramIgnition, IGNITION_SECONDS } from '../src/ui/hologramIgnition.js';
 
 const FRAME = 0.016;
 
@@ -27,7 +28,9 @@ describe('GatewayAct: the light the TV throws while the Bio Hologram is open', (
     tv: act.tvLight.intensity,
     projector: act.hologramLight.intensity,
     background: act.scene.background.getHex(),
-    environment: act.scene.environmentIntensity
+    environment: act.scene.environmentIntensity,
+    fogNear: act.scene.fog.near,
+    fogFar: act.scene.fog.far
   });
 
   it('flashes the projector above its steady light, then settles on it', () => {
@@ -75,6 +78,74 @@ describe('GatewayAct: the light the TV throws while the Bio Hologram is open', (
     act.dispose();
   });
 
+  it('turns the back rim deep indigo while the hologram is open, and white again after', () => {
+    const act = makeAct();
+    run(act, 0.05);
+    const closed = act.rimLight.color.clone();
+    expect(closed.b).toBeLessThan(closed.r * 1.5);
+
+    act.setBioHologramOpen(true);
+    run(act, 2);
+    const open = act.rimLight.color;
+    expect(open.b).toBeGreaterThan(open.r * 2);
+    expect(open.b).toBeGreaterThan(open.g * 2);
+    act.dispose();
+  });
+
+  it('thickens the haze while the hologram is open, and clears it exactly on close', () => {
+    const act = makeAct();
+    run(act, 0.05);
+    const clear = { near: act.scene.fog.near, far: act.scene.fog.far };
+
+    act.setBioHologramOpen(true);
+    run(act, 2);
+    expect(act.scene.fog.far).toBeLessThan(clear.far * 0.25);
+    expect(act.scene.fog.near).toBeLessThan(clear.near * 0.25);
+    expect(act.scene.fog.near).toBeLessThan(act.scene.fog.far);
+
+    act.setBioHologramOpen(false);
+    run(act, 2);
+    expect(act.scene.fog.near).toBeCloseTo(clear.near, 6);
+    expect(act.scene.fog.far).toBeCloseTo(clear.far, 6);
+    act.dispose();
+  });
+
+  describe('the projector breathing', () => {
+    const settle = (act) => {
+      act.setBioHologramOpen(true);
+      run(act, 2);
+    };
+    /** The projector's intensity over a few seconds, with the scene running at `speedFactor`. */
+    const sample = (act, speedFactor) => {
+      const values = [];
+      for (let t = 0; t < 3; t += FRAME) {
+        act.update({ progress: 0.2, delta: FRAME, speedFactor });
+        values.push(act.hologramLight.intensity);
+      }
+      return values;
+    };
+
+    it('stays within about 3% of its steady light while the scene is active', () => {
+      const act = makeAct();
+      settle(act);
+      const values = sample(act, 1);
+      const spread = Math.max(...values) - Math.min(...values);
+      expect(spread).toBeGreaterThan(3.2 * 0.03);
+      expect(Math.max(...values)).toBeLessThan(3.2 * 1.035);
+      expect(Math.min(...values)).toBeGreaterThan(3.2 * 0.965);
+      act.dispose();
+    });
+
+    it('stops when the scene idles', () => {
+      const act = makeAct();
+      settle(act);
+      sample(act, 1);
+      const values = sample(act, 0);
+      expect(new Set(values).size).toBe(1);
+      act.dispose();
+    });
+  });
+
   it('lets the render loop sleep only once the light has settled, in both directions', () => {
     const act = makeAct();
     run(act, 4); // the camera first has to travel from its start to the room
@@ -92,6 +163,88 @@ describe('GatewayAct: the light the TV throws while the Bio Hologram is open', (
     run(act, 2);
     expect(act.isResting()).toBe(true);
     act.dispose();
+  });
+
+  describe('one clock for the room and the beam', () => {
+    const FRAMES = 40;
+    const camera = new THREE.PerspectiveCamera(45, 1.6, 0.1, 100);
+    camera.position.set(0, 0, 5);
+    camera.updateMatrixWorld(true);
+    let hologram;
+
+    afterEach(() => {
+      hologram?.dispose();
+      hologram = null;
+      document.body.innerHTML = '';
+    });
+
+    const build = () => {
+      document.body.innerHTML = '<section class="gateway-card"></section><svg class="hologram-beam-svg"><rect class="beam-vignette" /></svg>';
+      const light = new HologramIgnition();
+      const act = new GatewayAct({
+        scene: new THREE.Scene(),
+        camera: new THREE.PerspectiveCamera(45, 1, 0.1, 100),
+        hologramLight: light
+      });
+      hologram = new BioHologram({
+        card: document.querySelector('.gateway-card'),
+        beam: document.querySelector('.hologram-beam-svg'),
+        hologramLight: light
+      });
+      return { light, act };
+    };
+    const frame = (light, act) => {
+      light.advance(FRAME);
+      act.update({ progress: 0.2, delta: FRAME, speedFactor: 0 });
+      hologram.update({ delta: FRAME, camera, source: new THREE.Vector3(0, -1, 0) });
+    };
+
+    it('opens and closes both from the one light, and only the frame loop advances it', () => {
+      const { light, act } = build();
+      act.setBioHologramOpen(true);
+      hologram.open();
+      expect(light.isOpen).toBe(true);
+
+      for (let i = 0; i < FRAMES; i++) frame(light, act);
+      // The clock moved once per frame, not once per reader
+      expect(light.progress).toBeCloseTo((FRAMES * FRAME) / IGNITION_SECONDS, 5);
+
+      // The room and the beam show the same moment of the same light
+      expect(Number(document.querySelector('.beam-vignette').getAttribute('opacity'))).toBe(light.room);
+      expect(act.isHologramOpen).toBe(true);
+      expect(act.hologramLight.intensity).toBeGreaterThan(0);
+
+      act.setBioHologramOpen(false);
+      hologram.close();
+      expect(light.isOpen).toBe(false);
+      act.dispose();
+    });
+
+    it('keeps the beam on screen until the room has finished lifting, so nothing pops off', () => {
+      const { light, act } = build();
+      act.setBioHologramOpen(true);
+      hologram.open();
+      for (let i = 0; i < 80; i++) frame(light, act);
+      expect(light.isSettled()).toBe(true);
+
+      act.setBioHologramOpen(false);
+      hologram.close();
+      let framesAtZero = 0;
+      for (let i = 0; i < 200 && hologram.isVisible(); i++) {
+        frame(light, act);
+        if (light.progress === 0 && hologram.isVisible()) {
+          framesAtZero += 1;
+          expect(document.querySelector('.hologram-beam-svg').hasAttribute('hidden')).toBe(false);
+        }
+      }
+      // The clock reached 0 while the room was still easing back, and the beam stayed for it
+      expect(framesAtZero).toBeGreaterThan(3);
+      expect(hologram.isVisible()).toBe(false);
+      expect(document.querySelector('.gateway-card').hidden).toBe(true);
+      expect(document.querySelector('.hologram-beam-svg').hasAttribute('hidden')).toBe(true);
+      expect(hologram.isResting()).toBe(true);
+      act.dispose();
+    });
   });
 
   describe('the pool of light on the floor', () => {
@@ -237,7 +390,7 @@ describe('BioHologram: the beam and the card it projects', () => {
     hologram.close();
     run(0.2);
     expect(hologram.isResting()).toBe(false);
-    run(0.6);
+    run(1.5);
     expect(hologram.isResting()).toBe(true);
     expect(card.hidden).toBe(true);
     expect(beam.hasAttribute('hidden')).toBe(true);

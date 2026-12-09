@@ -1,5 +1,5 @@
 import { Vector2, Vector3 } from 'three';
-import { HologramIgnition, sampleIgnition } from './hologramIgnition.js';
+import { HologramIgnition } from './hologramIgnition.js';
 
 /** Room for the card's glow while its reveal wipe is clipping it. */
 const GLOW_BLEED = 60;
@@ -23,6 +23,7 @@ const layerOpacity = (count, peak) => 1 - Math.pow(1 - peak, 1 / count);
 
 const SHAFT_LAYERS = 9;
 const PHONE_SHAFT_LAYERS = 5;
+const PHONE_RAY_COUNT = 3;
 const SHAFT_PEAK = 0.85;
 /** The cone is seven veils plus the volume and the core. Its widest layer is the card's width. */
 const VEIL_COUNT = 7;
@@ -31,19 +32,31 @@ const CONE_PEAK = 0.9;
 
 const lerp = (from, to, t) => from + (to - from) * t;
 
-/** A projected DOM plane and its light cone, driven by the existing scene loop. */
+/** Phones get a lighter beam, and the card sits higher. Matches the stylesheet's breakpoint. */
+const PHONE_MAX_WIDTH = 768;
+const isPhone = () => window.innerWidth <= PHONE_MAX_WIDTH;
+
+/**
+ * A projected DOM plane and its light cone, driven by the existing scene loop.
+ * Its light comes from the same clock as the 3D room's: pass `hologramLight` to share it (then
+ * whoever owns the frame loop advances it), or leave it out and this plane advances its own.
+ */
 export class BioHologram {
-  constructor({ card, beam = null } = {}) {
+  constructor({ card, beam = null, hologramLight = null } = {}) {
     this.card = card;
     this.beam = beam;
-    this.isOpen = false;
     this.reveal = 0;
     this.motion = new Vector2();
     this.source = new Vector3();
     this.width = 900;
     this.height = 420;
     this._disposed = false;
-    this._ignition = new HologramIgnition();
+    this._ignition = hologramLight || new HologramIgnition();
+    this._ownsIgnition = !hologramLight;
+    // Scratch state for one frame of drawing, so nothing is allocated while the light plays
+    this._plane = { halfWidth: 0, halfHeight: 0, centerX: 0, centerY: 0, offsetX: 0, offsetY: 0, pitch: 0, yaw: 0, scale: 1 };
+    this._frame = { originX: 0, originY: 0, left: [0, 0], right: [0, 0], spread: 0, reach: 0, brightness: 0, flare: 0 };
+    this._shown = false;
     this._time = 0;
     this._clip = '';
     this._rayCount = null;
@@ -68,15 +81,20 @@ export class BioHologram {
     // Read only after opening, resizing or a content/font size change.
     this.width = this.card.offsetWidth || this.width;
     this.height = this.card.offsetHeight || this.height;
-    const topLimit = window.innerWidth < 769 ? 80 : 118;
+    const topLimit = isPhone() ? 80 : 118;
     this.centerY = Math.max(topLimit + this.height * 0.5, window.innerHeight * 0.32);
     this.card.style.left = `${window.innerWidth * 0.5}px`;
     this.card.style.top = `${this.centerY}px`;
   }
 
+  get isOpen() {
+    return this._ignition.isOpen;
+  }
+
   open() {
     if (this._disposed || !this.card) return;
-    this.isOpen = true;
+    this._ignition.setOpen(true);
+    this._shown = true;
     this.card.hidden = false;
     this.card.classList.remove('is-closing');
     this.card.classList.add('is-open');
@@ -89,22 +107,27 @@ export class BioHologram {
 
   close() {
     if (this._disposed || !this.card) return;
-    this.isOpen = false;
+    this._ignition.setOpen(false);
     this.card.classList.add('is-closing');
     this.card.classList.remove('is-open');
-    if (this._ignition.progress === 0) this._hide();
+    if (!this._isLit()) this._hide();
   }
 
   isVisible() {
-    return !this._disposed && (this.isOpen || this._ignition.progress > 0);
+    return !this._disposed && (this.isOpen || this._shown);
   }
 
   isResting() {
-    return this._disposed || (!this.isOpen && this._ignition.progress === 0) ||
-      (this.isOpen && this._ignition.progress === 1 && this._motionSettled);
+    return this._disposed || (this._ignition.isSettled() && (!this.isOpen || this._motionSettled));
+  }
+
+  /** The light is still on screen: the clock has not reached 0 yet, or the room has not finished lifting. */
+  _isLit() {
+    return this._ignition.progress > 0 || this._ignition.room > 0;
   }
 
   _hide() {
+    this._shown = false;
     this.card.hidden = true;
     this.card.classList.remove('is-closing');
     this.card.style.opacity = '0';
@@ -123,7 +146,8 @@ export class BioHologram {
   update({ delta = 0.016, pointer = { x: 0, y: 0 }, camera, source, idle = false, speedFactor = 1 } = {}) {
     if (this._disposed || !this.card || !camera || !source || !this.isVisible()) return;
     const dt = Math.max(0, Math.min(delta, 0.1));
-    const light = sampleIgnition(this._ignition.step(dt, this.isOpen));
+    if (this._ownsIgnition) this._ignition.advance(dt);
+    const { light, room } = this._ignition;
     this.reveal = light.card;
     // Drifting rays follow the scene's own slow-down, and freeze when it idles.
     if (!idle) this._time += dt * Math.max(0, speedFactor);
@@ -136,7 +160,7 @@ export class BioHologram {
     this._motionSettled = Math.abs(x - this.motion.x) + Math.abs(y - this.motion.y) < 0.001;
     if (this._motionSettled) this.motion.set(x, y);
 
-    if (this._ignition.progress === 0) {
+    if (!this.isOpen && !this._isLit()) {
       this._hide();
       return;
     }
@@ -144,15 +168,17 @@ export class BioHologram {
     this.source.copy(source).project(camera);
     const sourceX = (this.source.x + 1) * window.innerWidth * 0.5;
     const sourceY = (1 - this.source.y) * window.innerHeight * 0.5;
-    const halfWidth = this.width * 0.5;
-    const halfHeight = this.height * 0.5;
-    const centerX = window.innerWidth * 0.5;
-    const centerY = this.centerY;
-    const offsetX = this.motion.x * 7;
-    const offsetY = -this.motion.y * 4 + (1 - this.reveal) * 14;
-    const pitch = this.motion.y * 1.8;
-    const yaw = this.motion.x * 3;
-    const scale = 0.94 + this.reveal * 0.06;
+    const plane = this._plane;
+    plane.halfWidth = this.width * 0.5;
+    plane.halfHeight = this.height * 0.5;
+    plane.centerX = window.innerWidth * 0.5;
+    plane.centerY = this.centerY;
+    plane.offsetX = this.motion.x * 7;
+    plane.offsetY = -this.motion.y * 4 + (1 - this.reveal) * 14;
+    plane.pitch = this.motion.y * 1.8;
+    plane.yaw = this.motion.x * 3;
+    plane.scale = 0.94 + this.reveal * 0.06;
+    const { offsetX, offsetY, pitch, yaw, scale } = plane;
 
     this.card.style.opacity = String(Math.min(1, this.reveal * 1.6));
     this.card.style.transform = `translate(-50%, -50%) translate3d(${offsetX}px, ${offsetY}px, 0) perspective(1000px) rotateX(${pitch}deg) rotateY(${yaw}deg) scale(${scale})`;
@@ -162,14 +188,31 @@ export class BioHologram {
       ? ''
       : `inset(${(1 - this.reveal) * this.height - GLOW_BLEED}px -${GLOW_BLEED}px -${GLOW_BLEED}px -${GLOW_BLEED}px)`);
 
-    if (this.beam) this._drawLight({ light, sourceX, sourceY, halfWidth, halfHeight, centerX, centerY, offsetX, offsetY, pitch, yaw, scale });
+    if (this.beam) this._drawLight(light, room, sourceX, sourceY);
   }
 
-  /** Same plane projection as the CSS transform, without a forced layout read. */
-  _drawLight({ light, sourceX, sourceY, halfWidth, halfHeight, centerX, centerY, offsetX, offsetY, pitch, yaw, scale }) {
+  /** Draws the whole beam for this frame: the cone, the rays and the glows around the TV. */
+  _drawLight(light, room, originX, originY) {
+    const frame = this._frame;
+    frame.originX = originX;
+    frame.originY = originY;
+    frame.spread = Math.max(16, Math.min(32, window.innerWidth * 0.025));
+    frame.reach = light.beam;
+    // The projector stutters: the whole cone follows its brightness, and flares on the flash
+    frame.brightness = Math.min(1.25, light.source);
+    frame.flare = Math.max(0, light.source - 1);
+    this._projectLowerEdge(frame.left, frame.right);
+    this._drawCone(frame);
+    this._drawRays(frame);
+    this._drawGlows(frame, light, room);
+  }
+
+  /** Where the plane's lower corners land on screen: same projection as the CSS transform, without a forced layout read. */
+  _projectLowerEdge(left, right) {
+    const { halfWidth, halfHeight, centerX, centerY, offsetX, offsetY, pitch, yaw, scale } = this._plane;
     const rx = pitch * Math.PI / 180;
     const ry = yaw * Math.PI / 180;
-    const edge = (localX) => {
+    const edge = (localX, out) => {
       const px = localX * scale;
       const py = halfHeight * scale;
       const rotatedX = px * Math.cos(ry);
@@ -177,35 +220,44 @@ export class BioHologram {
       const rotatedY = py * Math.cos(rx) - z * Math.sin(rx);
       const depth = py * Math.sin(rx) + z * Math.cos(rx);
       const perspective = 1 / (1 - depth / 1000);
-      return [centerX + offsetX + rotatedX * perspective, centerY + offsetY + rotatedY * perspective];
+      out[0] = centerX + offsetX + rotatedX * perspective;
+      out[1] = centerY + offsetY + rotatedY * perspective;
     };
-    const left = edge(-halfWidth);
-    const right = edge(halfWidth);
-    const spread = Math.max(16, Math.min(32, window.innerWidth * 0.025));
-    const grow = light.beam;
-    // The projector stutters: the whole cone follows its brightness, and flares on the flash
-    const lum = Math.min(1.25, light.source);
-    const flare = Math.max(0, light.source - 1);
-    const tip = (fromX, toX, toY) => `${lerp(fromX, toX, grow)} ${lerp(sourceY, toY, grow)}`;
+    edge(-halfWidth, left);
+    edge(halfWidth, right);
+  }
 
+  /** A point on its way from the TV to where it lands on the card: how far it has got depends on how much the beam has grown. */
+  _along(frame, fromX, toX, toY) {
+    return `${lerp(fromX, toX, frame.reach)} ${lerp(frame.originY, toY, frame.reach)}`;
+  }
+
+  /** The cone: nested layers, widest (the card's own width) to narrowest, so its sides fade out inside the card. */
+  _drawCone(frame) {
+    const { originX, originY, spread, left, right } = frame;
     const middle = (left[0] + right[0]) / 2;
-    const coneOpacity = lum * layerOpacity(VEIL_COUNT + 2, CONE_PEAK);
-    const cone = (path, reach) => {
+    const opacity = frame.brightness * layerOpacity(VEIL_COUNT + 2, CONE_PEAK);
+    const layer = (path, reach) => {
       if (!path) return;
-      const sourceSpread = spread * (0.35 + 1.65 * reach);
+      const originSpread = spread * (0.35 + 1.65 * reach);
       const landLeft = middle + (left[0] - middle) * reach;
       const landRight = middle + (right[0] - middle) * reach;
-      path.setAttribute('d', `M ${sourceX - sourceSpread} ${sourceY} L ${tip(sourceX - sourceSpread, landLeft, left[1])} L ${tip(sourceX + sourceSpread, landRight, right[1])} L ${sourceX + sourceSpread} ${sourceY} Z`);
-      path.setAttribute('opacity', String(coneOpacity));
+      path.setAttribute('d', `M ${originX - originSpread} ${originY} L ${this._along(frame, originX - originSpread, landLeft, left[1])} L ${this._along(frame, originX + originSpread, landRight, right[1])} L ${originX + originSpread} ${originY} Z`);
+      path.setAttribute('opacity', String(opacity));
     };
-    this._veils.forEach((veil, i) => cone(veil, CONE_REACH[i]));
-    cone(this._volume, CONE_REACH[VEIL_COUNT]);
-    cone(this._core, CONE_REACH[VEIL_COUNT + 1]);
+    this._veils.forEach((veil, i) => layer(veil, CONE_REACH[i]));
+    layer(this._volume, CONE_REACH[VEIL_COUNT]);
+    layer(this._core, CONE_REACH[VEIL_COUNT + 1]);
+  }
 
-    const phone = window.innerWidth < 769;
-    const rayCount = phone ? 3 : this._rays.length;
+  /** The drifting rays, each a stack of layers whose widths follow a bell curve. */
+  _drawRays(frame) {
+    const { originX, originY, left, right } = frame;
+    const phone = isPhone();
+    const rayCount = phone ? PHONE_RAY_COUNT : this._rays.length;
     const shaft = bellLayers(phone ? PHONE_SHAFT_LAYERS : SHAFT_LAYERS);
     const shaftOpacity = layerOpacity(shaft.length, SHAFT_PEAK);
+    const { halfWidth, scale } = this._plane;
     const shaftWidth = Math.max(8, halfWidth * scale * 0.1);
     this._rays.forEach((layers, i) => {
       if (i >= rayCount) {
@@ -217,37 +269,40 @@ export class BioHologram {
       const landY = lerp(left[1], right[1], spot);
       const wobble = 0.55 + 0.45 * Math.sin(this._time * 1.15 + i * 2.3);
       const width = shaftWidth * (0.7 + 0.6 * wobble);
-      const strength = grow * lum * (0.35 + 0.65 * wobble) * shaftOpacity;
+      const strength = frame.reach * frame.brightness * (0.35 + 0.65 * wobble) * shaftOpacity;
       layers.forEach((layer, k) => {
         if (k >= shaft.length) {
           layer.setAttribute('opacity', '0');
           return;
         }
         const half = width * shaft[k];
-        layer.setAttribute('d', `M ${sourceX} ${sourceY} L ${tip(sourceX, landX - half, landY)} L ${tip(sourceX, landX + half, landY)} Z`);
+        layer.setAttribute('d', `M ${originX} ${originY} L ${this._along(frame, originX, landX - half, landY)} L ${this._along(frame, originX, landX + half, landY)} Z`);
         layer.setAttribute('opacity', String(strength));
       });
     });
     this._rayCount = rayCount;
+  }
 
-    this._emitter?.setAttribute('cx', String(sourceX));
-    this._emitter?.setAttribute('cy', String(sourceY));
+  /** The glows around the TV, and the vignette that darkens the edges of the screen as the room goes dark. */
+  _drawGlows({ originX, originY, spread, flare }, light, room) {
+    this._emitter?.setAttribute('cx', String(originX));
+    this._emitter?.setAttribute('cy', String(originY));
     this._emitter?.setAttribute('rx', String(spread * (1 + 0.9 * flare)));
     this._emitter?.setAttribute('opacity', String(Math.min(1, light.source)));
     // A faint, soft horizontal glow, as a lens catches a bright light: only a hint, a little more on the flash
-    this._streak?.setAttribute('cx', String(sourceX));
-    this._streak?.setAttribute('cy', String(sourceY));
+    this._streak?.setAttribute('cx', String(originX));
+    this._streak?.setAttribute('cy', String(originY));
     this._streak?.setAttribute('rx', String(window.innerWidth * (0.08 + 0.06 * Math.min(1, flare))));
     this._streak?.setAttribute('ry', String(14 + 16 * Math.min(1, flare)));
     this._streak?.setAttribute('opacity', String(Math.min(1, light.source) * (0.1 + 0.2 * Math.min(1, flare))));
     // The air around the TV lights up with the flash
     const bloomRadius = Math.max(260, window.innerWidth * 0.26);
-    this._bloom?.setAttribute('cx', String(sourceX));
-    this._bloom?.setAttribute('cy', String(sourceY));
+    this._bloom?.setAttribute('cx', String(originX));
+    this._bloom?.setAttribute('cy', String(originY));
     this._bloom?.setAttribute('rx', String(bloomRadius));
     this._bloom?.setAttribute('ry', String(bloomRadius * 0.72));
-    this._bloom?.setAttribute('opacity', String(Math.min(1, light.source * 0.55) * light.dim));
-    this._vignette?.setAttribute('opacity', String(light.dim));
+    this._bloom?.setAttribute('opacity', String(Math.min(1, light.source * 0.55) * room));
+    this._vignette?.setAttribute('opacity', String(room));
   }
 
   dispose() {

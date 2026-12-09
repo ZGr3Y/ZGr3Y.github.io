@@ -38,21 +38,52 @@ export function sampleIgnition(rawProgress) {
 export const IGNITION_SECONDS = 0.95;
 export const SHUTDOWN_SECONDS = 0.45;
 
-/** Plays the light forwards to open and backwards, faster, to close. */
+/** The longest frame the clock accepts, so a stalled tab does not jump the light. */
+const MAX_FRAME_SECONDS = 0.1;
+/** How fast the room's lights come back on close: about 0.5 s to settle. */
+const ROOM_RETURN_RATE = 7;
+/** Within this much of its target the room just lands there: the difference cannot be seen. */
+const ROOM_SNAP = 0.01;
+
+/**
+ * The one clock of the Bio Hologram light, shared by the 3D room and the beam, so they can
+ * never disagree about where the light is. It plays the light forwards to open and backwards,
+ * faster, to close. Whoever owns the frame loop calls `advance` once per frame; everything
+ * else only reads `light` and `room`.
+ */
 export class HologramIgnition {
   constructor() {
+    this.isOpen = false;
     this.progress = 0;
+    /** What each part of the scene should show right now (see `sampleIgnition`). */
+    this.light = sampleIgnition(0);
+    /**
+     * How dark the room is. It follows `light.dim` at once on the way in, so the power dip is
+     * sharp, but eases back on close so the lights do not snap on.
+     */
+    this.room = 0;
   }
 
-  step(delta, open) {
-    const seconds = open ? IGNITION_SECONDS : SHUTDOWN_SECONDS;
-    const next = this.progress + (open ? delta : -delta) / seconds;
+  setOpen(open) {
+    this.isOpen = Boolean(open);
+  }
+
+  /** Moves the clock on by one frame and refreshes the light. */
+  advance(delta) {
+    const seconds = this.isOpen ? IGNITION_SECONDS : SHUTDOWN_SECONDS;
+    const step = Math.min(Math.max(delta, 0), MAX_FRAME_SECONDS);
+    const next = this.progress + (this.isOpen ? step : -step) / seconds;
     this.progress = Math.min(Math.max(next, 0), 1);
-    return this.progress;
+    this.light = sampleIgnition(this.progress);
+
+    const { dim } = this.light;
+    this.room = dim >= this.room ? dim : this.room + (dim - this.room) * (1 - Math.exp(-ROOM_RETURN_RATE * step));
+    if (Math.abs(this.room - dim) < ROOM_SNAP) this.room = dim;
+    return this.light;
   }
 
-  /** True once the clock sits on the end it is heading to, so the render loop may sleep. */
-  isSettled(open) {
-    return this.progress === (open ? 1 : 0);
+  /** True once the light sits at the end it is heading to, so the render loop may sleep. */
+  isSettled() {
+    return this.progress === (this.isOpen ? 1 : 0) && this.room === this.light.dim;
   }
 }
