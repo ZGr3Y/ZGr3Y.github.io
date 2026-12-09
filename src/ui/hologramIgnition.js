@@ -11,7 +11,7 @@ const SOURCE_KEYS = [
 ];
 
 /** The room drops fast on the power dip, then keeps darkening while the beam builds. */
-const DIM_KEYS = [[0, 0], [0.1, 0.42], [0.35, 0.72], [1, 1]];
+const DIM_KEYS = [[0, 0], [0.07, 0.55], [0.1, 0.62], [0.35, 0.88], [1, 1]];
 
 /** Linear interpolation through [x, y] keys sorted by x. */
 function through(keys, x) {

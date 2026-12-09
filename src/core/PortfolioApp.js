@@ -821,7 +821,8 @@ export class PortfolioApp {
       pointer: this.view,
       camera: this.camera,
       source: this.gatewayAct.getTvScreenWorldPosition(),
-      idle: this.idleManager?.getSpeedFactor() === 0
+      idle: this.idleManager?.getSpeedFactor() === 0,
+      speedFactor: this.idleManager ? this.idleManager.getSpeedFactor() : 1
     });
     this.asciiPortrait?.update({ delta, pointer: this._hasPointer ? this.pointer : null });
   }

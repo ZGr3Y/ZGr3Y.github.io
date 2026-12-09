@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import { disposeThreeObject, prewarmSceneStage } from '../utils/threeUtils.js';
 import { pillStageView } from './pillStageView.js';
+import { HologramIgnition, sampleIgnition } from '../ui/hologramIgnition.js';
 
 const ROOM_NORMALIZED_SIZE = 5.2;
 const ACT0_END_PROGRESS = 0.2;
 const ACT1_END_PROGRESS = 0.4;
+// How far the view tilts up while the hologram is open, leaving room for the beam under the card.
+const HOLOGRAM_LOOK_LIFT = 1.3;
 
 /**
  * GatewayAct — Act 01 Scene Coordinator (Matrix White Room & Station 01 Bio)
@@ -31,7 +34,12 @@ export class GatewayAct {
     this.lights = [];
     this.isDisposed = false;
     this.elapsedTime = 0;
-    this._hologramLightBlend = 0;
+    // The hologram light is played from one clock: room dip, projector flash, beam, card.
+    this._ignition = new HologramIgnition();
+    this._roomLevel = 0;
+    this._rimBaseColor = new THREE.Color(0xe7f2ff);
+    this._rimHologramColor = new THREE.Color(0x5a6cff);
+    this._screenGlowColor = new THREE.Color(0x8fe9ff);
 
     // Waypoints for Act 0 (Loader / Hitchhiker) and Act 1 (Gateway / White Room)
     this.act0CamPos = new THREE.Vector3(0, 0.30, 1.25);
@@ -74,6 +82,11 @@ export class GatewayAct {
     this.contactShadow = this._createContactShadow();
     if (this.contactShadow && this.scene) {
       this.scene.add(this.contactShadow);
+    }
+
+    this.lightPool = this._createLightPool();
+    if (this.lightPool && this.scene) {
+      this.scene.add(this.lightPool);
     }
 
     this.isHologramOpen = false;
@@ -234,6 +247,48 @@ export class GatewayAct {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.rotation.x = -Math.PI / 2;
       mesh.position.set(this.roomPosition.x, this.roomPosition.y + 0.01, this.roomPosition.z);
+      return mesh;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Creates the pool of cyan light the TV throws on the floor while the hologram is open.
+   * Additive and fog-free; without a 2D canvas (tests) there is no gradient, so there is no pool.
+   * @private
+   * @returns {THREE.Mesh|null}
+   */
+  _createLightPool() {
+    if (typeof document === 'undefined') return null;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 128;
+      const ctx = canvas.getContext && canvas.getContext('2d');
+      if (!ctx || typeof ctx.createRadialGradient !== 'function') return null;
+      const gradient = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+      gradient.addColorStop(0, 'rgba(160, 232, 255, 1)');
+      gradient.addColorStop(0.35, 'rgba(70, 190, 235, 0.45)');
+      gradient.addColorStop(1, 'rgba(40, 140, 210, 0)');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 128, 128);
+      const material = new THREE.MeshBasicMaterial({
+        map: new THREE.CanvasTexture(canvas),
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false
+      });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+      mesh.name = 'TvLightPool';
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.scale.set(4.6, 3.4, 1);
+      mesh.position.set(this.roomPosition.x, this.roomPosition.y + 0.012, this.roomPosition.z + 1);
+      mesh.renderOrder = 2;
+      mesh.visible = false;
       return mesh;
     } catch {
       return null;
@@ -436,6 +491,14 @@ export class GatewayAct {
       this.tvScreenWorldPos = center.clone();
       this.tvLight.position.copy(this.tvReticle.position);
       this.tvLight.position.z += 0.1;
+      if (this.lightPool) {
+        this.lightPool.position.set(center.x, this.roomPosition.y + 0.012, center.z + 1.1);
+      }
+      // The broad light leaves the screen itself and washes the room in front of it.
+      this.hologramLight.width = 1.4;
+      this.hologramLight.height = 0.9;
+      this.hologramLight.position.set(center.x, center.y + 0.05, screenBox.max.z + 0.2);
+      this.hologramLight.lookAt(center.x, this.roomPosition.y + 0.4, screenBox.max.z + 3);
     }
 
     if (this.mixer) {
@@ -514,11 +577,23 @@ export class GatewayAct {
       dimT = rawDim * rawDim * (3 - 2 * rawDim);
     }
 
-    const hologramTarget = this.isHologramOpen ? 1 : 0;
-    this._hologramLightBlend = THREE.MathUtils.damp(this._hologramLightBlend, hologramTarget, 4, safeDelta);
-    if (Math.abs(hologramTarget - this._hologramLightBlend) < 0.001) this._hologramLightBlend = hologramTarget;
-    const hologram = this._hologramLightBlend;
+    this._ignition.step(safeDelta, this.isHologramOpen);
+    const light = sampleIgnition(this._ignition.progress);
+    // The room goes dark at once on the power dip, but the lights come back gently on close.
+    this._roomLevel = light.dim >= this._roomLevel
+      ? light.dim
+      : THREE.MathUtils.damp(this._roomLevel, light.dim, 7, safeDelta);
+    if (Math.abs(this._roomLevel - light.dim) < 0.001) this._roomLevel = light.dim;
+    const hologram = this._roomLevel;
+    // Colours blend in linear light, where 90% dark still reads as mid grey: bend the curve for the backdrop
+    const backdrop = 1 - Math.pow(1 - hologram, 6);
     const roomDim = 1 - (1 - dimT) * (1 - hologram * 0.965);
+    // Slow breathing of the projector once it is open, frozen with the rest of the scene when idle
+    const breath = 1 + 0.03 * Math.sin(this.elapsedTime * 2.1) * light.card;
+    const source = light.source * breath;
+    const flare = Math.max(0, source - 1);
+    // The screen goes dark on the power dip and stutters with the projector, then holds
+    const screenLevel = Math.pow(1 - hologram * (1 - Math.min(1, source)), 2.5);
 
     // Preserve darkness while practical sources and grazing light shape the subjects.
     if (this.keyLight) {
@@ -528,10 +603,15 @@ export class GatewayAct {
       this.hemiLight.intensity = 0.22 * (1 - roomDim * 0.96);
     }
     this.fillLight.intensity = 0.65 * (1 - roomDim * 0.965);
-    this.rimLight.intensity = 1.7 * (1 - roomDim * 0.90);
-    this.hologramLight.intensity = 3.2 * hologram * (1 - dimT);
-    const tvTarget = (0.6 + hologram * 0.5) * (1 - dimT * 0.98);
-    this.tvLight.intensity = THREE.MathUtils.damp(this.tvLight.intensity, tvTarget, 6, safeDelta);
+    // The room's white back light turns deep indigo, so the silhouettes keep an edge in the dark.
+    this.rimLight.color.copy(this._rimBaseColor).lerp(this._rimHologramColor, hologram);
+    this.rimLight.intensity = 1.7 * (1 - roomDim * 0.90) + 1.1 * hologram * (1 - dimT);
+    this.hologramLight.intensity = 3.2 * source * (1 - dimT);
+    this.tvLight.intensity = (0.6 * screenLevel + 3 * source) * (1 - dimT * 0.98);
+    if (this.lightPool) {
+      this.lightPool.visible = source > 0.001 && dimT < 0.999;
+      this.lightPool.material.opacity = Math.min(1, 0.55 * source) * hologram * (1 - dimT);
+    }
     this.shadowFloor.material.opacity = 0.23 * (1 - roomDim * 0.9);
     if (this.scene) this.scene.environmentIntensity = 0.45 * (1 - roomDim * 0.94);
     if (this.contactShadow && this.contactShadow.material) {
@@ -548,11 +628,12 @@ export class GatewayAct {
       const darkScreen = new THREE.Color(0x161918);
       for (const entry of this._dimmableScreenMaterials) {
         if (entry.material.color && entry.baseColor) {
-          entry.material.color.copy(entry.baseColor).lerp(darkScreen, dimT * 0.92);
+          entry.material.color.copy(entry.baseColor).lerp(darkScreen, dimT * 0.92).multiplyScalar(screenLevel);
         }
         if (entry.material.emissive && entry.baseEmissive) {
-          entry.material.emissive.copy(entry.baseEmissive).multiplyScalar(1 - dimT * 0.92);
-          entry.material.emissiveIntensity = 0.35 * (1 - hologram * 0.35);
+          entry.material.emissive.copy(entry.baseEmissive).multiplyScalar(1 - dimT * 0.92)
+            .lerp(this._screenGlowColor, hologram * 0.55).multiplyScalar(screenLevel);
+          entry.material.emissiveIntensity = 0.35 * (1 - hologram * 0.35) + 0.9 * flare;
         }
       }
     }
@@ -565,22 +646,22 @@ export class GatewayAct {
         this.scene.fog.far = 2.32 + t * 200;
         if (this.scene.background && this.scene.background.isColor) {
           this.scene.background.setHex(t < 0.5 ? this.act0FogColor : this.act1FogColor);
-          this.scene.background.lerp(this._hologramRoomColor, hologram);
+          this.scene.background.lerp(this._hologramRoomColor, backdrop);
         }
         if (this.scene.fog.color) {
           this.scene.fog.color.setHex(t < 0.5 ? this.act0FogColor : this.act1FogColor);
-          this.scene.fog.color.lerp(this._hologramRoomColor, hologram);
+          this.scene.fog.color.lerp(this._hologramRoomColor, backdrop);
         }
       } else {
         this.scene.fog.near = 100;
         this.scene.fog.far = 500;
         if (this.scene.background && this.scene.background.isColor) {
           this.scene.background.copy(this._lightRoomColor).lerp(this._darkRoomColor, dimT);
-          this.scene.background.lerp(this._hologramRoomColor, hologram);
+          this.scene.background.lerp(this._hologramRoomColor, backdrop);
         }
         if (this.scene.fog.color) {
           this.scene.fog.color.copy(this._lightRoomColor).lerp(this._darkRoomColor, dimT);
-          this.scene.fog.color.lerp(this._hologramRoomColor, hologram);
+          this.scene.fog.color.lerp(this._hologramRoomColor, backdrop);
         }
       }
     }
@@ -603,10 +684,8 @@ export class GatewayAct {
     }
 
     // Leave room above the CRT for its projection, retaining the visible light source.
-    if (this.isHologramOpen) {
-      baseCamPos.z += 0.25;
-      baseLookAt.y += 0.55;
-    }
+    baseCamPos.z += 0.25 * hologram;
+    baseLookAt.y += HOLOGRAM_LOOK_LIFT * hologram;
 
     // Let the pill lead, then carry the camera towards the chosen branch entrance.
     if (branch === 'blue' || branch === 'red') {
@@ -694,7 +773,7 @@ export class GatewayAct {
     const camPosDistSq = this.currentCamPos.distanceToSquared(this.targetFinalCamPos);
     const lookAtDistSq = this.currentLookAt.distanceToSquared(this.targetFinalLookAt);
 
-    const lightSettled = this._hologramLightBlend === (this.isHologramOpen ? 1 : 0);
+    const lightSettled = this._ignition.isSettled(this.isHologramOpen) && this._roomLevel === (this.isHologramOpen ? 1 : 0);
     return lightSettled && parallaxDistSq < 1e-5 && camPosDistSq < 1e-5 && lookAtDistSq < 1e-5;
   }
 
@@ -838,6 +917,14 @@ export class GatewayAct {
         this.scene.remove(this.whiteRoomModel);
       }
       this.whiteRoomModel = null;
+    }
+
+    if (this.lightPool) {
+      disposeThreeObject(this.lightPool);
+      if (this.scene) {
+        this.scene.remove(this.lightPool);
+      }
+      this.lightPool = null;
     }
 
     if (this.contactShadow) {
