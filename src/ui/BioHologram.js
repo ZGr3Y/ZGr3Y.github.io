@@ -8,20 +8,26 @@ const GLOW_BLEED = 60;
 const RAY_SPOTS = [0.12, 0.3, 0.5, 0.72, 0.9];
 
 /**
- * A ray is a stack of the same triangle drawn wider and fainter each time, so its edges
- * fade out like a shaft of light instead of cutting like a line (no blur filter needed).
+ * Light has no hard edge, so a shaft is drawn as nested layers that follow a bell curve:
+ * widest and faintest first, narrowest last. Each layer is only a little brighter than the
+ * one around it, so the edge reads as a fade and needs no blur filter (costly on phones).
+ * Returns each layer's width as a share of the widest one.
  */
-const SHAFT_LAYERS = [
-  { widen: 1, weight: 0.5 },
-  { widen: 2.6, weight: 0.26 },
-  { widen: 5.5, weight: 0.13 }
-];
+const bellLayers = (count) => {
+  const widths = Array.from({ length: count }, (_, i) => Math.sqrt(-2 * Math.log((i + 0.5) / count)));
+  return widths.map((width) => width / widths[0]);
+};
 
-/** Wider, fainter cones around the main one, for the same soft-edge reason. */
-const CONE_VEILS = [
-  { reach: 1.55, spread: 3.4, weight: 0.2 },
-  { reach: 1.32, spread: 2.5, weight: 0.3 }
-];
+/** The opacity each of `count` stacked layers needs for the middle to reach `peak`. */
+const layerOpacity = (count, peak) => 1 - Math.pow(1 - peak, 1 / count);
+
+const SHAFT_LAYERS = 9;
+const PHONE_SHAFT_LAYERS = 5;
+const SHAFT_PEAK = 0.85;
+/** The cone is seven veils plus the volume and the core. Its widest layer is the card's width. */
+const VEIL_COUNT = 7;
+const CONE_REACH = bellLayers(VEIL_COUNT + 2);
+const CONE_PEAK = 0.9;
 
 const lerp = (from, to, t) => from + (to - from) * t;
 
@@ -43,7 +49,6 @@ export class BioHologram {
     this._rayCount = null;
     this._volume = beam?.querySelector('.beam-volume');
     this._veils = beam ? Array.from(beam.querySelectorAll('.beam-veil')) : [];
-    this._halo = beam?.querySelector('.beam-halo');
     this._core = beam?.querySelector('.beam-core');
     this._rays = beam ? Array.from(beam.querySelectorAll('.beam-ray'), (ray) => Array.from(ray.querySelectorAll('path'))) : [];
     this._emitter = beam?.querySelector('.beam-emitter');
@@ -184,22 +189,24 @@ export class BioHologram {
     const tip = (fromX, toX, toY) => `${lerp(fromX, toX, grow)} ${lerp(sourceY, toY, grow)}`;
 
     const middle = (left[0] + right[0]) / 2;
-    const cone = (path, sourceSpread, landLeft, landRight, opacity) => {
+    const coneOpacity = lum * layerOpacity(VEIL_COUNT + 2, CONE_PEAK);
+    const cone = (path, reach) => {
       if (!path) return;
+      const sourceSpread = spread * (0.35 + 1.65 * reach);
+      const landLeft = middle + (left[0] - middle) * reach;
+      const landRight = middle + (right[0] - middle) * reach;
       path.setAttribute('d', `M ${sourceX - sourceSpread} ${sourceY} L ${tip(sourceX - sourceSpread, landLeft, left[1])} L ${tip(sourceX + sourceSpread, landRight, right[1])} L ${sourceX + sourceSpread} ${sourceY} Z`);
-      path.setAttribute('opacity', String(opacity));
+      path.setAttribute('opacity', String(coneOpacity));
     };
-    this._veils.forEach((veil, i) => {
-      const shape = CONE_VEILS[i];
-      if (!shape) return;
-      cone(veil, spread * shape.spread, middle + (left[0] - middle) * shape.reach, middle + (right[0] - middle) * shape.reach, lum * shape.weight);
-    });
-    cone(this._halo, spread * 1.9, centerX + offsetX - halfWidth * 1.14, centerX + offsetX + halfWidth * 1.14, lum * 0.45);
-    cone(this._volume, spread, left[0], right[0], lum);
-    cone(this._core, spread * 0.35, centerX + offsetX - halfWidth * 0.28, centerX + offsetX + halfWidth * 0.28, 0.35 + 0.3 * Math.min(1, flare));
+    this._veils.forEach((veil, i) => cone(veil, CONE_REACH[i]));
+    cone(this._volume, CONE_REACH[VEIL_COUNT]);
+    cone(this._core, CONE_REACH[VEIL_COUNT + 1]);
 
-    const rayCount = window.innerWidth < 769 ? 3 : this._rays.length;
-    const shaftWidth = Math.max(6, halfWidth * scale * 0.03);
+    const phone = window.innerWidth < 769;
+    const rayCount = phone ? 3 : this._rays.length;
+    const shaft = bellLayers(phone ? PHONE_SHAFT_LAYERS : SHAFT_LAYERS);
+    const shaftOpacity = layerOpacity(shaft.length, SHAFT_PEAK);
+    const shaftWidth = Math.max(8, halfWidth * scale * 0.1);
     this._rays.forEach((layers, i) => {
       if (i >= rayCount) {
         if (this._rayCount !== rayCount) layers.forEach((layer) => layer.setAttribute('opacity', '0'));
@@ -210,13 +217,15 @@ export class BioHologram {
       const landY = lerp(left[1], right[1], spot);
       const wobble = 0.55 + 0.45 * Math.sin(this._time * 1.15 + i * 2.3);
       const width = shaftWidth * (0.7 + 0.6 * wobble);
-      const strength = grow * lum * (0.35 + 0.65 * wobble);
+      const strength = grow * lum * (0.35 + 0.65 * wobble) * shaftOpacity;
       layers.forEach((layer, k) => {
-        const shape = SHAFT_LAYERS[k];
-        if (!shape) return;
-        const half = width * shape.widen;
+        if (k >= shaft.length) {
+          layer.setAttribute('opacity', '0');
+          return;
+        }
+        const half = width * shaft[k];
         layer.setAttribute('d', `M ${sourceX} ${sourceY} L ${tip(sourceX, landX - half, landY)} L ${tip(sourceX, landX + half, landY)} Z`);
-        layer.setAttribute('opacity', String(strength * shape.weight));
+        layer.setAttribute('opacity', String(strength));
       });
     });
     this._rayCount = rayCount;
@@ -225,11 +234,12 @@ export class BioHologram {
     this._emitter?.setAttribute('cy', String(sourceY));
     this._emitter?.setAttribute('rx', String(spread * (1 + 0.9 * flare)));
     this._emitter?.setAttribute('opacity', String(Math.min(1, light.source)));
-    // A thin horizontal streak, as a lens catches a bright light: widest on the flash
+    // A faint, soft horizontal glow, as a lens catches a bright light: only a hint, a little more on the flash
     this._streak?.setAttribute('cx', String(sourceX));
     this._streak?.setAttribute('cy', String(sourceY));
-    this._streak?.setAttribute('rx', String(window.innerWidth * (0.12 + 0.1 * Math.min(1, flare))));
-    this._streak?.setAttribute('opacity', String(Math.min(1, light.source * 0.8)));
+    this._streak?.setAttribute('rx', String(window.innerWidth * (0.08 + 0.06 * Math.min(1, flare))));
+    this._streak?.setAttribute('ry', String(14 + 16 * Math.min(1, flare)));
+    this._streak?.setAttribute('opacity', String(Math.min(1, light.source) * (0.1 + 0.2 * Math.min(1, flare))));
     // The air around the TV lights up with the flash
     const bloomRadius = Math.max(260, window.innerWidth * 0.26);
     this._bloom?.setAttribute('cx', String(sourceX));
@@ -249,7 +259,6 @@ export class BioHologram {
     this.beam = null;
     this._volume = null;
     this._veils = [];
-    this._halo = null;
     this._core = null;
     this._rays = [];
     this._emitter = null;

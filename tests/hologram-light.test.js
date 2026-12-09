@@ -164,9 +164,9 @@ describe('BioHologram: the beam and the card it projects', () => {
       <section class="gateway-card"></section>
       <svg class="hologram-beam-svg">
         <rect class="beam-vignette" /><ellipse class="beam-bloom" />
-        ${'<path class="beam-veil" />'.repeat(2)}
-        <path class="beam-halo" /><path class="beam-volume" /><path class="beam-core" />
-        ${'<g class="beam-ray"><path /><path /><path /></g>'.repeat(RAYS)}
+        ${'<path class="beam-veil" />'.repeat(7)}
+        <path class="beam-volume" /><path class="beam-core" />
+        ${('<g class="beam-ray">' + '<path />'.repeat(9) + '</g>').repeat(RAYS)}
         <ellipse class="beam-emitter" /><ellipse class="beam-streak" />
       </svg>`;
     card = document.querySelector('.gateway-card');
@@ -191,24 +191,31 @@ describe('BioHologram: the beam and the card it projects', () => {
     expect(card.style.clipPath).toBe('');
   });
 
-  it('draws every ray and cone edge as a stack of widening, fainter layers, so none cuts like a line', () => {
+  it('fades every ray and the cone out at their edges instead of cutting them, all inside the card', () => {
     mount();
     hologram.open();
     run(1.5);
-    const widthAtTip = (d) => {
-      const [, , tipLeft, , tipRight] = d.replace(/[MLZ]/g, '').trim().split(/\s+/).map(Number);
-      return Math.abs(tipRight - tipLeft);
+    // "M x y L a b L c d Z": the tip of the triangle is the pair (a, b) to (c, d)
+    const tipSpan = (path) => {
+      const [, , tipLeft, , tipRight] = path.getAttribute('d').replace(/[MLZ]/g, '').trim().split(/\s+/).map(Number);
+      return { left: tipLeft, right: tipRight, width: tipRight - tipLeft };
     };
+    const cone = [...beam.querySelectorAll('.beam-veil'), beam.querySelector('.beam-volume'), beam.querySelector('.beam-core')];
+    const coneWidths = cone.map((layer) => tipSpan(layer).width);
+    expect(coneWidths).toEqual([...coneWidths].sort((a, b) => b - a));
+    expect(new Set(cone.map((layer) => layer.getAttribute('opacity'))).size).toBe(1);
+    const widest = tipSpan(cone[0]);
+
     for (const ray of beam.querySelectorAll('.beam-ray')) {
       const layers = Array.from(ray.querySelectorAll('path'));
-      const widths = layers.map((layer) => widthAtTip(layer.getAttribute('d')));
-      const opacities = layers.map((layer) => Number(layer.getAttribute('opacity')));
-      expect(widths).toEqual([...widths].sort((a, b) => a - b));
-      expect(opacities).toEqual([...opacities].sort((a, b) => b - a));
-      expect(widths[2]).toBeGreaterThan(widths[0] * 4);
+      const spans = layers.map(tipSpan);
+      expect(layers).toHaveLength(9);
+      expect(spans.map((span) => span.width)).toEqual([...spans.map((span) => span.width)].sort((a, b) => b - a));
+      expect(new Set(layers.map((layer) => layer.getAttribute('opacity'))).size).toBe(1);
+      expect(Number(layers[0].getAttribute('opacity'))).toBeGreaterThan(0);
+      expect(spans[0].left).toBeGreaterThanOrEqual(widest.left);
+      expect(spans[0].right).toBeLessThanOrEqual(widest.right);
     }
-    const veils = Array.from(beam.querySelectorAll('.beam-veil'), (veil) => widthAtTip(veil.getAttribute('d')));
-    expect(veils.every((width) => width > widthAtTip(beam.querySelector('.beam-volume').getAttribute('d')))).toBe(true);
   });
 
   it('forms the card from its lower edge upwards, leaving room for its glow', () => {
