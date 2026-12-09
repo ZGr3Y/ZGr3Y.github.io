@@ -14,6 +14,7 @@ import { JourneyHud } from '../ui/JourneyHud.js';
 import { CreditsDialog } from '../ui/CreditsDialog.js';
 import { BioHologram } from '../ui/BioHologram.js';
 import { HologramIgnition } from '../ui/hologramIgnition.js';
+import { HologramBeamPass } from '../ui/hologramBeamPass.js';
 import { AsciiPortrait } from '../ui/AsciiPortrait.js';
 import { WebglNotice } from '../ui/WebglNotice.js';
 import { GatewayAct } from '../acts/GatewayAct.js';
@@ -97,7 +98,6 @@ export class PortfolioApp {
     this.isBioHologramOpen = false;
     // One clock for the whole hologram light: the 3D room and the beam both read it, and this loop advances it.
     this.hologramLight = new HologramIgnition();
-    this.hologramBeamSvg = null;
     this.bioHologram = null;
     this.asciiPortrait = null;
     this._hologramTriggerElement = null;
@@ -132,12 +132,10 @@ export class PortfolioApp {
       this._initStations();
 
       if (typeof document !== 'undefined') {
-        this.hologramBeamSvg = (this.container && this.container.querySelector('.hologram-beam-svg')) ||
-          document.querySelector('.hologram-beam-svg');
         const gatewayCard = (this.container && this.container.querySelector('.station-card.gateway-card')) ||
           (this.stationContainer && this.stationContainer.querySelector('.station-card.gateway-card')) ||
           document.querySelector('.station-card.gateway-card');
-        this.bioHologram = new BioHologram({ card: gatewayCard, beam: this.hologramBeamSvg, hologramLight: this.hologramLight });
+        this.bioHologram = new BioHologram({ card: gatewayCard, beam: gatewayCard ? new HologramBeamPass() : null, hologramLight: this.hologramLight });
         this.asciiPortrait = new AsciiPortrait({
           canvas: gatewayCard?.querySelector('.holo-portrait-canvas'),
           onReady: () => this._resumeLoop()
@@ -957,6 +955,7 @@ export class PortfolioApp {
         studio.dispose();
         pmrem.dispose();
         this.renderer.setPixelRatio(Math.min(typeof window !== 'undefined' ? window.devicePixelRatio : 1, 1.75));
+        this.bioHologram?.prewarm(this.renderer);
       } else {
         this.renderer = null;
       }
@@ -1675,6 +1674,7 @@ export class PortfolioApp {
 
       if (!shouldSuspend && !this._isPreparingScene && this.renderer && this.scene && this.camera) {
         this.renderer.render(this.scene, this.camera);
+        this.bioHologram?.renderBeam(this.renderer);
       }
 
       if (shouldSuspend) {

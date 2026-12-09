@@ -972,29 +972,29 @@ describe('Ticket 05: Act Gateway (Matrix White Room Zoom-Through & Bio)', () => 
     it('moves the projected plane smoothly and keeps its light cone finite', () => {
       const container = document.createElement('div');
       container.innerHTML = `
-        <div class="station-container"></div>
-        <svg class="hologram-beam-svg">
-          <path class="beam-volume" />
-          <path class="beam-core" />
-          <ellipse class="beam-emitter" />
-        </svg>`;
+        <div class="station-container"></div>`;
       const app = new PortfolioApp({ container, canvas: document.createElement('canvas'), enableLoader: true });
       const card = container.querySelector('.gateway-card');
       app.openBioHologram();
       const initialTransform = card.style.transform;
-      expect(container.querySelector('.hologram-beam-svg').hasAttribute('hidden')).toBe(false);
-      const frame = () => app.bioHologram.update({
-        delta: 0.016, pointer: { x: 1, y: -0.5 },
-        camera: app.camera, source: app.gatewayAct.getTvScreenWorldPosition()
-      });
+      expect(app.bioHologram.beam.isVisible).toBe(true);
+      const frame = () => {
+        app.hologramLight.advance(0.016); // the frame loop owns the clock
+        app.bioHologram.update({
+          delta: 0.016, pointer: { x: 1, y: -0.5 },
+          camera: app.camera, source: app.gatewayAct.getTvScreenWorldPosition()
+        });
+      };
       frame();
       const firstTransform = card.style.transform;
       expect(firstTransform).not.toBe(initialTransform);
       for (let i = 0; i < 120; i++) frame();
       expect(card.style.transform).not.toBe(firstTransform);
-      const cone = container.querySelector('.beam-volume').getAttribute('d');
-      expect(cone).toContain('M ');
-      expect(cone).not.toMatch(/NaN|Infinity/);
+      const { uReach, uOrigin, uEdgeLeft, uEdgeRight } = app.bioHologram.beam.uniforms;
+      expect(uReach.value).toBeGreaterThan(0);
+      for (const n of [...uOrigin.value.toArray(), ...uEdgeLeft.value.toArray(), ...uEdgeRight.value.toArray()]) {
+        expect(Number.isFinite(n)).toBe(true);
+      }
       app.destroy();
     });
 
@@ -1002,11 +1002,6 @@ describe('Ticket 05: Act Gateway (Matrix White Room Zoom-Through & Bio)', () => 
       const container = document.createElement('div');
       container.innerHTML = `
         <div id="station-container" class="station-container"></div>
-        <svg class="hologram-beam-svg">
-          <path class="beam-volume" />
-          <path class="beam-core" />
-          <ellipse class="beam-emitter" />
-        </svg>
       `;
       const canvas = document.createElement('canvas');
       const srAnnouncer = document.createElement('div');
@@ -1051,11 +1046,6 @@ describe('Ticket 05: Act Gateway (Matrix White Room Zoom-Through & Bio)', () => 
       container.innerHTML = `
         <button id="trigger-btn" type="button">Open Hologram Trigger</button>
         <div id="station-container" class="station-container"></div>
-        <svg class="hologram-beam-svg">
-          <path class="beam-volume" />
-          <path class="beam-core" />
-          <ellipse class="beam-emitter" />
-        </svg>
       `;
       document.body.appendChild(container);
       const canvas = document.createElement('canvas');
@@ -1110,11 +1100,6 @@ describe('Ticket 05: Act Gateway (Matrix White Room Zoom-Through & Bio)', () => 
       const container = document.createElement('div');
       container.innerHTML = `
         <div id="station-container" class="station-container"></div>
-        <svg class="hologram-beam-svg">
-          <path class="beam-volume" />
-          <path class="beam-core" />
-          <ellipse class="beam-emitter" />
-        </svg>
       `;
       document.body.appendChild(container);
       const canvas = document.createElement('canvas');
@@ -1161,11 +1146,6 @@ describe('Ticket 05: Act Gateway (Matrix White Room Zoom-Through & Bio)', () => 
       const container = document.createElement('div');
       container.innerHTML = `
         <div id="station-container" class="station-container"></div>
-        <svg class="hologram-beam-svg">
-          <path class="beam-volume" />
-          <path class="beam-core" />
-          <ellipse class="beam-emitter" />
-        </svg>
       `;
       document.body.appendChild(container);
       const canvas = document.createElement('canvas');
