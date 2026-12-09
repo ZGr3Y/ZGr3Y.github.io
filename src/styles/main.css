@@ -62,6 +62,14 @@ html, body {
   display: none;
 }
 
+/* On desktop the portfolio is driven by scrolling: the station bar stays only on phones, at the bottom. */
+@media (min-width: 769px) {
+  .hud-nav,
+  [data-journey-active] .hud-nav {
+    display: none;
+  }
+}
+
 .hud-btn {
   display: inline-flex;
   align-items: center;
@@ -414,16 +422,6 @@ html, body {
 
 .card-close-btn:hover { color: #ffffff; }
 .tv-interactive-hint { display: none !important; }
-
-.hologram-beam-svg {
-  position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100vh;
-  pointer-events: none;
-  z-index: 2;
-  opacity: 0;
-}
 
 /* Portrait and bio. The portrait stays unpositioned so both scanline layers project over it.
    On phones the two stack and scroll together inside .holo-body, so the frame and close button

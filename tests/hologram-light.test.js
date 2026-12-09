@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { GatewayAct } from '../src/acts/GatewayAct.js';
 import { BioHologram } from '../src/ui/BioHologram.js';
 import { HologramIgnition, IGNITION_SECONDS } from '../src/ui/hologramIgnition.js';
+import { HologramBeamPass, RAY_SLOTS } from '../src/ui/hologramBeamPass.js';
 
 const FRAME = 0.016;
 
@@ -179,7 +180,7 @@ describe('GatewayAct: the light the TV throws while the Bio Hologram is open', (
     });
 
     const build = () => {
-      document.body.innerHTML = '<section class="gateway-card"></section><svg class="hologram-beam-svg"><rect class="beam-vignette" /></svg>';
+      document.body.innerHTML = '<section class="gateway-card"></section>';
       const light = new HologramIgnition();
       const act = new GatewayAct({
         scene: new THREE.Scene(),
@@ -188,7 +189,7 @@ describe('GatewayAct: the light the TV throws while the Bio Hologram is open', (
       });
       hologram = new BioHologram({
         card: document.querySelector('.gateway-card'),
-        beam: document.querySelector('.hologram-beam-svg'),
+        beam: new HologramBeamPass(),
         hologramLight: light
       });
       return { light, act };
@@ -210,7 +211,7 @@ describe('GatewayAct: the light the TV throws while the Bio Hologram is open', (
       expect(light.progress).toBeCloseTo((FRAMES * FRAME) / IGNITION_SECONDS, 5);
 
       // The room and the beam show the same moment of the same light
-      expect(Number(document.querySelector('.beam-vignette').getAttribute('opacity'))).toBe(light.room);
+      expect(hologram.beam.uniforms.uRoom.value).toBe(light.room);
       expect(act.isHologramOpen).toBe(true);
       expect(act.hologramLight.intensity).toBeGreaterThan(0);
 
@@ -234,14 +235,14 @@ describe('GatewayAct: the light the TV throws while the Bio Hologram is open', (
         frame(light, act);
         if (light.progress === 0 && hologram.isVisible()) {
           framesAtZero += 1;
-          expect(document.querySelector('.hologram-beam-svg').hasAttribute('hidden')).toBe(false);
+          expect(hologram.beam.isVisible).toBe(true);
         }
       }
       // The clock reached 0 while the room was still easing back, and the beam stayed for it
       expect(framesAtZero).toBeGreaterThan(3);
       expect(hologram.isVisible()).toBe(false);
       expect(document.querySelector('.gateway-card').hidden).toBe(true);
-      expect(document.querySelector('.hologram-beam-svg').hasAttribute('hidden')).toBe(true);
+      expect(hologram.beam.isVisible).toBe(false);
       expect(hologram.isResting()).toBe(true);
       act.dispose();
     });
@@ -297,7 +298,6 @@ describe('GatewayAct: the light the TV throws while the Bio Hologram is open', (
 });
 
 describe('BioHologram: the beam and the card it projects', () => {
-  const RAYS = 5;
   let hologram;
   let card;
   let beam;
@@ -313,61 +313,53 @@ describe('BioHologram: the beam and the card it projects', () => {
   });
 
   const mount = () => {
-    document.body.innerHTML = `
-      <section class="gateway-card"></section>
-      <svg class="hologram-beam-svg">
-        <rect class="beam-vignette" /><ellipse class="beam-bloom" />
-        ${'<path class="beam-veil" />'.repeat(7)}
-        <path class="beam-volume" /><path class="beam-core" />
-        ${('<g class="beam-ray">' + '<path />'.repeat(9) + '</g>').repeat(RAYS)}
-        <ellipse class="beam-emitter" /><ellipse class="beam-streak" />
-      </svg>`;
+    document.body.innerHTML = '<section class="gateway-card"></section>';
     card = document.querySelector('.gateway-card');
-    beam = document.querySelector('.hologram-beam-svg');
+    beam = new HologramBeamPass();
     hologram = new BioHologram({ card, beam });
   };
   const run = (seconds, extra = {}) => {
     for (let t = 0; t < seconds; t += FRAME) hologram.update({ delta: FRAME, camera, source, ...extra });
   };
-  const rays = () => Array.from(beam.querySelectorAll('.beam-ray'), (ray) => Array.from(ray.querySelectorAll('path'), (layer) => layer.getAttribute('d')));
+  const rays = () => beam.uniforms.uRays.value.map((ray) => ray.toArray());
+  const everyNumber = () => {
+    const { uniforms } = beam;
+    return Object.values(uniforms).flatMap(({ value }) => {
+      if (typeof value === 'number') return [value];
+      if (Array.isArray(value)) return value.flatMap((v) => v.toArray());
+      return value.toArray();
+    });
+  };
 
   it('lights the beam before the card appears, and ends with the whole card and no clipping', () => {
     mount();
     hologram.open();
+    expect(beam.isVisible).toBe(true);
     run(0.45);
     expect(card.style.opacity).toBe('0');
-    expect(beam.querySelector('.beam-volume').getAttribute('d')).toMatch(/^M [\d. -]+ L /);
-    expect(beam.querySelector('.beam-volume').getAttribute('d')).not.toMatch(/NaN|Infinity/);
+    expect(beam.uniforms.uReach.value).toBeGreaterThan(0);
+    expect(everyNumber().every(Number.isFinite)).toBe(true);
 
     run(1);
     expect(card.style.opacity).toBe('1');
     expect(card.style.clipPath).toBe('');
+    expect(beam.uniforms.uReach.value).toBe(1);
   });
 
-  it('fades every ray and the cone out at their edges instead of cutting them, all inside the card', () => {
+  it('lands every ray inside the card, on its lower edge', () => {
     mount();
     hologram.open();
     run(1.5);
-    // "M x y L a b L c d Z": the tip of the triangle is the pair (a, b) to (c, d)
-    const tipSpan = (path) => {
-      const [, , tipLeft, , tipRight] = path.getAttribute('d').replace(/[MLZ]/g, '').trim().split(/\s+/).map(Number);
-      return { left: tipLeft, right: tipRight, width: tipRight - tipLeft };
-    };
-    const cone = [...beam.querySelectorAll('.beam-veil'), beam.querySelector('.beam-volume'), beam.querySelector('.beam-core')];
-    const coneWidths = cone.map((layer) => tipSpan(layer).width);
-    expect(coneWidths).toEqual([...coneWidths].sort((a, b) => b - a));
-    expect(new Set(cone.map((layer) => layer.getAttribute('opacity'))).size).toBe(1);
-    const widest = tipSpan(cone[0]);
-
-    for (const ray of beam.querySelectorAll('.beam-ray')) {
-      const layers = Array.from(ray.querySelectorAll('path'));
-      const spans = layers.map(tipSpan);
-      expect(layers).toHaveLength(9);
-      expect(spans.map((span) => span.width)).toEqual([...spans.map((span) => span.width)].sort((a, b) => b - a));
-      expect(new Set(layers.map((layer) => layer.getAttribute('opacity'))).size).toBe(1);
-      expect(Number(layers[0].getAttribute('opacity'))).toBeGreaterThan(0);
-      expect(spans[0].left).toBeGreaterThanOrEqual(widest.left);
-      expect(spans[0].right).toBeLessThanOrEqual(widest.right);
+    const { uEdgeLeft, uEdgeRight } = beam.uniforms;
+    expect(uEdgeRight.value.x).toBeGreaterThan(uEdgeLeft.value.x);
+    const lit = rays().filter(([, , , strength]) => strength > 0);
+    expect(lit).toHaveLength(RAY_SLOTS);
+    for (const [x, y, half, strength] of lit) {
+      expect(x).toBeGreaterThan(uEdgeLeft.value.x);
+      expect(x).toBeLessThan(uEdgeRight.value.x);
+      expect(Math.abs(y - uEdgeLeft.value.y)).toBeLessThan(4);
+      expect(half).toBeGreaterThan(0);
+      expect(strength).toBeGreaterThan(0);
     }
   });
 
@@ -393,47 +385,154 @@ describe('BioHologram: the beam and the card it projects', () => {
     run(1.5);
     expect(hologram.isResting()).toBe(true);
     expect(card.hidden).toBe(true);
-    expect(beam.hasAttribute('hidden')).toBe(true);
+    expect(beam.isVisible).toBe(false);
     expect(card.style.clipPath).toBe('');
   });
 
-  it('keeps the rays drifting while the scene is active, and freezes them when it idles', () => {
+  it('keeps the rays and the dust drifting while the scene is active, and freezes them when it idles', () => {
     mount();
     hologram.open();
     run(1.5);
     const before = rays();
+    const timeBefore = beam.uniforms.uTime.value;
     run(0.5, { speedFactor: 1 });
     expect(rays()).not.toEqual(before);
+    expect(beam.uniforms.uTime.value).toBeGreaterThan(timeBefore);
 
     run(0.2, { idle: true, speedFactor: 0 });
     const frozen = rays();
+    const timeFrozen = beam.uniforms.uTime.value;
     run(0.5, { idle: true, speedFactor: 0 });
     expect(rays()).toEqual(frozen);
+    expect(beam.uniforms.uTime.value).toBe(timeFrozen);
   });
 
-  it('shows fewer rays on a phone', () => {
+  it('shows fewer rays and less dust on a phone', () => {
     const width = window.innerWidth;
     window.innerWidth = 390;
     try {
       mount();
       hologram.open();
       run(1.5);
-      const opacities = Array.from(beam.querySelectorAll('.beam-ray'), (ray) => Number(ray.querySelector('path').getAttribute('opacity')));
-      expect(opacities.filter((opacity) => opacity > 0)).toHaveLength(3);
+      expect(rays().filter(([, , , strength]) => strength > 0)).toHaveLength(3);
+      expect(beam._dustGeometry.drawRange.count).toBe(beam.phoneDustCount);
     } finally {
       window.innerWidth = width;
     }
+    run(0.1);
+    expect(rays().filter(([, , , strength]) => strength > 0)).toHaveLength(RAY_SLOTS);
+    expect(beam._dustGeometry.drawRange.count).toBe(beam.dustCount);
   });
 
-  it('lets go of everything on dispose', () => {
+  it('draws the beam only while the plane is on screen', () => {
+    mount();
+    const renderer = { getPixelRatio: () => 2, autoClear: true, render: vi.fn() };
+    hologram.renderBeam(renderer);
+    expect(renderer.render).not.toHaveBeenCalled();
+
+    hologram.open();
+    run(0.2);
+    hologram.renderBeam(renderer);
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+    expect(beam.uniforms.uPixelRatio.value).toBe(2);
+  });
+
+  it('compiles the beam ahead of the first opening, and not after dispose', () => {
+    mount();
+    const renderer = { compile: vi.fn() };
+    hologram.prewarm(renderer);
+    expect(renderer.compile).toHaveBeenCalledWith(beam.scene, beam.camera);
+    hologram.dispose();
+    hologram.prewarm(renderer);
+    expect(renderer.compile).toHaveBeenCalledTimes(1);
+    hologram = null;
+  });
+
+  it('lets go of everything on dispose, the beam included', () => {
     mount();
     hologram.open();
     run(0.5);
+    const disposed = [
+      vi.spyOn(beam._lightGeometry, 'dispose'),
+      vi.spyOn(beam._lightMaterial, 'dispose'),
+      vi.spyOn(beam._dustGeometry, 'dispose'),
+      vi.spyOn(beam._dustMaterial, 'dispose')
+    ];
     hologram.dispose();
+    for (const spy of disposed) expect(spy).toHaveBeenCalledTimes(1);
     expect(hologram.isResting()).toBe(true);
     expect(hologram.isVisible()).toBe(false);
     expect(() => hologram.update({ camera, source })).not.toThrow();
+    expect(() => hologram.renderBeam({ render: vi.fn(), getPixelRatio: () => 1 })).not.toThrow();
     expect(card.hidden).toBe(true);
+    expect(beam.isVisible).toBe(false);
     hologram = null;
+  });
+});
+
+describe('HologramBeamPass: the one pass that draws the light', () => {
+  const frameFor = (overrides = {}) => ({
+    width: 1440, height: 900, originX: 745, originY: 683, left: [270, 546], right: [1170, 546],
+    spread: 32, reach: 1, brightness: 1, flare: 0, source: 1, room: 1, time: 3, phone: false,
+    cardX: 720, cardY: 332, cardHalfWidth: 450, cardHalfHeight: 214,
+    rays: [{ x: 400, y: 546, half: 50, strength: 0.2 }],
+    ...overrides
+  });
+
+  it('is hidden until shown, and draws over the room without clearing it, then puts the renderer back', () => {
+    const pass = new HologramBeamPass();
+    const seen = [];
+    const renderer = { autoClear: true, getPixelRatio: () => 1.5, render: vi.fn(() => seen.push(renderer.autoClear)) };
+    pass.render(renderer);
+    expect(renderer.render).not.toHaveBeenCalled();
+
+    pass.setVisible(true);
+    pass.render(renderer);
+    expect(renderer.render).toHaveBeenCalledWith(pass.scene, pass.camera);
+    expect(seen).toEqual([false]);
+    expect(renderer.autoClear).toBe(true);
+    pass.dispose();
+  });
+
+  it('turns an unused ray slot off, and fills what the frame gives', () => {
+    const pass = new HologramBeamPass();
+    pass.update(frameFor());
+    const [first, ...others] = pass.uniforms.uRays.value;
+    expect(first.toArray()).toEqual([400, 546, 50, expect.closeTo(0.2, 5)]);
+    expect(others).toHaveLength(RAY_SLOTS - 1);
+    for (const slot of others) expect(slot.w).toBe(0);
+    expect(pass.uniforms.uSource.value).toBe(1);
+    pass.dispose();
+  });
+
+  it('never lets the projector flash push the glow in the air past 1, and keeps the flash apart', () => {
+    const pass = new HologramBeamPass();
+    pass.update(frameFor({ source: 2.2, brightness: 1.25, flare: 1.2 }));
+    expect(pass.uniforms.uSource.value).toBe(1);
+    expect(pass.uniforms.uBloom.value).toBe(1);
+    expect(pass.uniforms.uFlare.value).toBe(1.2);
+    pass.dispose();
+  });
+
+  it('is built without a GPU, releases its geometry and materials once, and ignores everything after', () => {
+    const pass = new HologramBeamPass();
+    const geometry = vi.spyOn(pass._lightGeometry, 'dispose');
+    pass.setVisible(true);
+    pass.dispose();
+    pass.dispose();
+    expect(geometry).toHaveBeenCalledTimes(1);
+    expect(pass.scene.children).toHaveLength(0);
+    expect(pass.isVisible).toBe(false);
+    const renderer = { render: vi.fn(), getPixelRatio: () => 1 };
+    expect(() => pass.update(frameFor())).not.toThrow();
+    pass.render(renderer);
+    expect(renderer.render).not.toHaveBeenCalled();
+  });
+
+  it('puts the dust in the same place on every visit', () => {
+    const a = new HologramBeamPass().scene.children[1].geometry.getAttribute('aSeed').array;
+    const b = new HologramBeamPass().scene.children[1].geometry.getAttribute('aSeed').array;
+    expect(Array.from(a)).toEqual(Array.from(b));
+    expect(Array.from(a).every((n) => n >= -0.9 && n <= 1)).toBe(true);
   });
 });
