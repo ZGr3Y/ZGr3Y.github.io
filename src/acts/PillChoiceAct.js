@@ -7,8 +7,16 @@ const HAND_NORMALIZED_SIZE = 1.25;
 // First-person pose: both hands raised before the viewer, palms in, fingers up, thumbs out.
 // `basis` says where each model's own X, Y and Z axes point as the viewer sees them.
 // Both models face their palm along -X; the human one is a left hand, the robotic a right one.
-const HUMAN_HAND = { side: -1, basis: [[0, 0, -1], [-1, 0, 0], [0, 1, 0]], pillLift: 0.14 };
-const ROBOTIC_HAND = { side: 1, basis: [[0, 0, -1], [0, 1, 0], [1, 0, 0]], pillLift: 0.2 };
+// `fingerSkew` (degrees about the model's X axis, the palm normal) stands each file's fingers
+// upright: neither model is modelled straight along its axis, so without it the same roll, yaw
+// and pitch leave the two hands leaning differently. Tuned by eye with the human hand next to
+// the robotic one flipped left to right.
+// The human hand rests relaxed, so the robotic one is reclined to match: `recline` tips it back
+// (degrees about the view's horizontal axis) and `nudge` lowers it together with its pill and
+// light, as fractions of the viewport height (right, up). The nudge eases out on narrow screens,
+// where the hands already fill the frame.
+const HUMAN_HAND = { side: -1, basis: [[0, 0, -1], [-1, 0, 0], [0, 1, 0]], pillLift: 0.14, fingerSkew: 22 };
+const ROBOTIC_HAND = { side: 1, basis: [[0, 0, -1], [0, 1, 0], [1, 0, 0]], pillLift: 0.2, fingerSkew: -10, recline: -30, nudge: [0, -0.09] };
 const HAND_ROLL = THREE.MathUtils.degToRad(8); // fingers lean towards the centre
 const HAND_YAW = THREE.MathUtils.degToRad(18); // palms turn towards each other
 const HAND_PITCH = THREE.MathUtils.degToRad(8); // fingertips lean away
@@ -774,8 +782,13 @@ export class PillChoiceAct {
     const scale = Math.min(HAND_MAX_HEIGHT, HAND_HEIGHT_PER_ASPECT * aspect) * 2 * halfHeight / HAND_NORMALIZED_SIZE;
 
     const onScreen = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(this._stageQuaternion).add(this._stageEye);
+    const wide = t * 2 * halfHeight;
     this.baseLeftPos.copy(onScreen(-spread, blend('y') * halfHeight, -PALM_DEPTH));
-    this.baseRightPos.copy(onScreen(spread, blend('y') * halfHeight, -PALM_DEPTH));
+    this.baseRightPos.copy(onScreen(
+      spread + ROBOTIC_HAND.nudge[0] * wide,
+      blend('y') * halfHeight + ROBOTIC_HAND.nudge[1] * wide,
+      -PALM_DEPTH
+    ));
 
     const sides = [
       [this.leftGroup, this.baseLeftPos, this.bluePill, this.lights[0], new THREE.Vector3(-0.24, 0.49, -0.26)],
@@ -790,12 +803,18 @@ export class PillChoiceAct {
   }
 
   /** @returns {THREE.Quaternion} The first-person pose of one hand model. */
-  _handOrientation({ side, basis }) {
+  _handOrientation({ side, basis, fingerSkew, recline = 0 }) {
     const pose = new THREE.Euler(-HAND_PITCH, -side * HAND_YAW, side * HAND_ROLL, 'ZYX');
     const model = new THREE.Matrix4().makeBasis(...basis.map(axis => new THREE.Vector3(...axis)));
+    const straighten = new THREE.Quaternion()
+      .setFromAxisAngle(new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(fingerSkew));
+    const tipBack = new THREE.Quaternion()
+      .setFromAxisAngle(new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(recline));
     return this._stageQuaternion.clone()
+      .multiply(tipBack)
       .multiply(new THREE.Quaternion().setFromEuler(pose))
-      .multiply(new THREE.Quaternion().setFromRotationMatrix(model));
+      .multiply(new THREE.Quaternion().setFromRotationMatrix(model))
+      .multiply(straighten);
   }
 
   /** Rests the pill just above the palm, whichever way the palm is turned. */
