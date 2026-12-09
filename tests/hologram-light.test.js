@@ -164,8 +164,9 @@ describe('BioHologram: the beam and the card it projects', () => {
       <section class="gateway-card"></section>
       <svg class="hologram-beam-svg">
         <rect class="beam-vignette" /><ellipse class="beam-bloom" />
+        ${'<path class="beam-veil" />'.repeat(2)}
         <path class="beam-halo" /><path class="beam-volume" /><path class="beam-core" />
-        ${'<path class="beam-ray" />'.repeat(RAYS)}
+        ${'<g class="beam-ray"><path /><path /><path /></g>'.repeat(RAYS)}
         <ellipse class="beam-emitter" /><ellipse class="beam-streak" />
       </svg>`;
     card = document.querySelector('.gateway-card');
@@ -175,7 +176,7 @@ describe('BioHologram: the beam and the card it projects', () => {
   const run = (seconds, extra = {}) => {
     for (let t = 0; t < seconds; t += FRAME) hologram.update({ delta: FRAME, camera, source, ...extra });
   };
-  const rays = () => Array.from(beam.querySelectorAll('.beam-ray'), (ray) => ray.getAttribute('d'));
+  const rays = () => Array.from(beam.querySelectorAll('.beam-ray'), (ray) => Array.from(ray.querySelectorAll('path'), (layer) => layer.getAttribute('d')));
 
   it('lights the beam before the card appears, and ends with the whole card and no clipping', () => {
     mount();
@@ -188,6 +189,26 @@ describe('BioHologram: the beam and the card it projects', () => {
     run(1);
     expect(card.style.opacity).toBe('1');
     expect(card.style.clipPath).toBe('');
+  });
+
+  it('draws every ray and cone edge as a stack of widening, fainter layers, so none cuts like a line', () => {
+    mount();
+    hologram.open();
+    run(1.5);
+    const widthAtTip = (d) => {
+      const [, , tipLeft, , tipRight] = d.replace(/[MLZ]/g, '').trim().split(/\s+/).map(Number);
+      return Math.abs(tipRight - tipLeft);
+    };
+    for (const ray of beam.querySelectorAll('.beam-ray')) {
+      const layers = Array.from(ray.querySelectorAll('path'));
+      const widths = layers.map((layer) => widthAtTip(layer.getAttribute('d')));
+      const opacities = layers.map((layer) => Number(layer.getAttribute('opacity')));
+      expect(widths).toEqual([...widths].sort((a, b) => a - b));
+      expect(opacities).toEqual([...opacities].sort((a, b) => b - a));
+      expect(widths[2]).toBeGreaterThan(widths[0] * 4);
+    }
+    const veils = Array.from(beam.querySelectorAll('.beam-veil'), (veil) => widthAtTip(veil.getAttribute('d')));
+    expect(veils.every((width) => width > widthAtTip(beam.querySelector('.beam-volume').getAttribute('d')))).toBe(true);
   });
 
   it('forms the card from its lower edge upwards, leaving room for its glow', () => {
@@ -237,7 +258,7 @@ describe('BioHologram: the beam and the card it projects', () => {
       mount();
       hologram.open();
       run(1.5);
-      const opacities = Array.from(beam.querySelectorAll('.beam-ray'), (ray) => Number(ray.getAttribute('opacity')));
+      const opacities = Array.from(beam.querySelectorAll('.beam-ray'), (ray) => Number(ray.querySelector('path').getAttribute('opacity')));
       expect(opacities.filter((opacity) => opacity > 0)).toHaveLength(3);
     } finally {
       window.innerWidth = width;

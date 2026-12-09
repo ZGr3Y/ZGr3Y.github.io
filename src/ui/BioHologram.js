@@ -7,6 +7,22 @@ const GLOW_BLEED = 60;
 /** Where along the card's lower edge each ray lands (0 = left corner, 1 = right corner). */
 const RAY_SPOTS = [0.12, 0.3, 0.5, 0.72, 0.9];
 
+/**
+ * A ray is a stack of the same triangle drawn wider and fainter each time, so its edges
+ * fade out like a shaft of light instead of cutting like a line (no blur filter needed).
+ */
+const SHAFT_LAYERS = [
+  { widen: 1, weight: 0.5 },
+  { widen: 2.6, weight: 0.26 },
+  { widen: 5.5, weight: 0.13 }
+];
+
+/** Wider, fainter cones around the main one, for the same soft-edge reason. */
+const CONE_VEILS = [
+  { reach: 1.55, spread: 3.4, weight: 0.2 },
+  { reach: 1.32, spread: 2.5, weight: 0.3 }
+];
+
 const lerp = (from, to, t) => from + (to - from) * t;
 
 /** A projected DOM plane and its light cone, driven by the existing scene loop. */
@@ -26,9 +42,10 @@ export class BioHologram {
     this._clip = '';
     this._rayCount = null;
     this._volume = beam?.querySelector('.beam-volume');
+    this._veils = beam ? Array.from(beam.querySelectorAll('.beam-veil')) : [];
     this._halo = beam?.querySelector('.beam-halo');
     this._core = beam?.querySelector('.beam-core');
-    this._rays = beam ? Array.from(beam.querySelectorAll('.beam-ray')) : [];
+    this._rays = beam ? Array.from(beam.querySelectorAll('.beam-ray'), (ray) => Array.from(ray.querySelectorAll('path'))) : [];
     this._emitter = beam?.querySelector('.beam-emitter');
     this._streak = beam?.querySelector('.beam-streak');
     this._bloom = beam?.querySelector('.beam-bloom');
@@ -166,31 +183,41 @@ export class BioHologram {
     const flare = Math.max(0, light.source - 1);
     const tip = (fromX, toX, toY) => `${lerp(fromX, toX, grow)} ${lerp(sourceY, toY, grow)}`;
 
-    this._volume?.setAttribute('d', `M ${sourceX - spread} ${sourceY} L ${tip(sourceX - spread, left[0], left[1])} L ${tip(sourceX + spread, right[0], right[1])} L ${sourceX + spread} ${sourceY} Z`);
-    this._volume?.setAttribute('opacity', String(lum));
-    const wide = 1.14;
-    const haloLeft = centerX + offsetX - halfWidth * wide;
-    const haloRight = centerX + offsetX + halfWidth * wide;
-    this._halo?.setAttribute('d', `M ${sourceX - spread * 1.9} ${sourceY} L ${tip(sourceX - spread * 1.9, haloLeft, left[1])} L ${tip(sourceX + spread * 1.9, haloRight, right[1])} L ${sourceX + spread * 1.9} ${sourceY} Z`);
-    this._halo?.setAttribute('opacity', String(lum * 0.6));
-    const coreLeft = centerX + offsetX - halfWidth * 0.28;
-    const coreRight = centerX + offsetX + halfWidth * 0.28;
-    this._core?.setAttribute('d', `M ${sourceX - spread * 0.35} ${sourceY} L ${tip(sourceX - spread * 0.35, coreLeft, left[1])} L ${tip(sourceX + spread * 0.35, coreRight, right[1])} L ${sourceX + spread * 0.35} ${sourceY} Z`);
-    this._core?.setAttribute('opacity', String(0.35 + 0.3 * Math.min(1, flare)));
+    const middle = (left[0] + right[0]) / 2;
+    const cone = (path, sourceSpread, landLeft, landRight, opacity) => {
+      if (!path) return;
+      path.setAttribute('d', `M ${sourceX - sourceSpread} ${sourceY} L ${tip(sourceX - sourceSpread, landLeft, left[1])} L ${tip(sourceX + sourceSpread, landRight, right[1])} L ${sourceX + sourceSpread} ${sourceY} Z`);
+      path.setAttribute('opacity', String(opacity));
+    };
+    this._veils.forEach((veil, i) => {
+      const shape = CONE_VEILS[i];
+      if (!shape) return;
+      cone(veil, spread * shape.spread, middle + (left[0] - middle) * shape.reach, middle + (right[0] - middle) * shape.reach, lum * shape.weight);
+    });
+    cone(this._halo, spread * 1.9, centerX + offsetX - halfWidth * 1.14, centerX + offsetX + halfWidth * 1.14, lum * 0.45);
+    cone(this._volume, spread, left[0], right[0], lum);
+    cone(this._core, spread * 0.35, centerX + offsetX - halfWidth * 0.28, centerX + offsetX + halfWidth * 0.28, 0.35 + 0.3 * Math.min(1, flare));
 
     const rayCount = window.innerWidth < 769 ? 3 : this._rays.length;
-    this._rays.forEach((ray, i) => {
+    const shaftWidth = Math.max(6, halfWidth * scale * 0.03);
+    this._rays.forEach((layers, i) => {
       if (i >= rayCount) {
-        if (this._rayCount !== rayCount) ray.setAttribute('opacity', '0');
+        if (this._rayCount !== rayCount) layers.forEach((layer) => layer.setAttribute('opacity', '0'));
         return;
       }
       const spot = RAY_SPOTS[i % RAY_SPOTS.length] + 0.035 * Math.sin(this._time * 0.55 + i * 1.7);
       const landX = lerp(left[0], right[0], spot);
       const landY = lerp(left[1], right[1], spot);
       const wobble = 0.55 + 0.45 * Math.sin(this._time * 1.15 + i * 2.3);
-      const width = 2 + 3 * wobble;
-      ray.setAttribute('d', `M ${sourceX} ${sourceY} L ${tip(sourceX, landX - width, landY)} L ${tip(sourceX, landX + width, landY)} Z`);
-      ray.setAttribute('opacity', String(grow * lum * (0.3 + 0.5 * wobble)));
+      const width = shaftWidth * (0.7 + 0.6 * wobble);
+      const strength = grow * lum * (0.35 + 0.65 * wobble);
+      layers.forEach((layer, k) => {
+        const shape = SHAFT_LAYERS[k];
+        if (!shape) return;
+        const half = width * shape.widen;
+        layer.setAttribute('d', `M ${sourceX} ${sourceY} L ${tip(sourceX, landX - half, landY)} L ${tip(sourceX, landX + half, landY)} Z`);
+        layer.setAttribute('opacity', String(strength * shape.weight));
+      });
     });
     this._rayCount = rayCount;
 
@@ -221,6 +248,7 @@ export class BioHologram {
     this.card = null;
     this.beam = null;
     this._volume = null;
+    this._veils = [];
     this._halo = null;
     this._core = null;
     this._rays = [];
