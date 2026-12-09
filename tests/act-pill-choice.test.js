@@ -145,13 +145,17 @@ describe('Ticket 06: Act Pill Choice (Human Blue / Robotic Red Hands & Gated Bra
       const { act, camera } = view;
 
       // hand.glb is a left hand: fingers along +Z, thumb along +Y, palm facing -X.
-      expect(seen(act.humanHandModel, [0, 0, 1], camera).y).toBeGreaterThan(0.9);
+      // Its +Z is not quite where the fingers really point, so `fingerSkew` tips the finger and thumb
+      // axes ~30 degrees to stand the fingers themselves upright.
+      expect(seen(act.humanHandModel, [0, 0, 1], camera).y).toBeGreaterThan(0.85);
       expect(seen(act.humanHandModel, [-1, 0, 0], camera).z).toBeGreaterThan(0.85);
-      expect(seen(act.humanHandModel, [0, 1, 0], camera).x).toBeLessThan(-0.85);
+      expect(seen(act.humanHandModel, [0, 1, 0], camera).x).toBeLessThan(-0.8);
 
       // robotic_hand.glb is a right hand: fingers along +Y, thumb along +Z, palm facing -X.
-      expect(seen(act.roboticHandModel, [0, 1, 0], camera).y).toBeGreaterThan(0.9);
-      expect(seen(act.roboticHandModel, [-1, 0, 0], camera).z).toBeGreaterThan(0.85);
+      // It is reclined ~30 degrees to match the relaxed human hand, so its fingers lean back
+      // and its palm looks slightly up rather than straight at the viewer.
+      expect(seen(act.roboticHandModel, [0, 1, 0], camera).y).toBeGreaterThan(0.7);
+      expect(seen(act.roboticHandModel, [-1, 0, 0], camera).z).toBeGreaterThan(0.75);
       expect(seen(act.roboticHandModel, [0, 0, 1], camera).x).toBeGreaterThan(0.85);
 
       act.dispose();
